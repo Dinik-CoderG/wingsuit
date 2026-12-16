@@ -1,0 +1,365 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Wingsuit</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #101216; --card: #181b22; --card2: #20242d; --line: rgba(255,255,255,.08);
+    --text: #eceef3; --muted: #8b91a1; --accent: #6c8cff; --accent-soft: rgba(108,140,255,.16);
+    --red: #ff6b6b; --red-soft: rgba(255,107,107,.16); --green: #35c28a; --amber: #f2b84b; --amber-soft: rgba(242,184,75,.12);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); overflow: hidden;
+    font: 13px/1.45 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; user-select: none; }
+  html.capped { overflow-y: auto; }
+  #app { padding: 0 14px 14px; }
+  button { font: inherit; color: inherit; border: 0; background: none; cursor: pointer; }
+  svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+
+  .top { display: flex; align-items: center; height: 38px; margin: 0 -6px; position: sticky; top: 0; z-index: 5; background: var(--bg); }
+  .brand { flex: 1; display: flex; align-items: center; gap: 8px; padding-left: 6px; color: var(--muted); font-size: 12px; letter-spacing: .02em; height: 100%; cursor: default; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+  .icon { width: 30px; height: 28px; border-radius: 8px; display: grid; place-items: center; color: var(--muted); }
+  .icon:hover, .icon.on { background: var(--card2); color: var(--text); }
+  .icon.close:hover { background: var(--red); color: #fff; }
+
+  .bar { display: flex; align-items: center; gap: 14px; padding: 14px; background: var(--card); border: 1px solid var(--line); border-radius: 16px; }
+  .orb { position: relative; flex: none; width: 52px; height: 52px; border-radius: 50%; display: grid; place-items: center;
+    background: var(--accent); color: #fff; transition: background .2s, transform .1s; }
+  .orb svg { width: 22px; height: 22px; }
+  .orb:active { transform: scale(.96); }
+  .orb::before, .orb::after { content: ""; position: absolute; inset: 0; border-radius: 50%; border: 2px solid var(--red); opacity: 0; }
+  .who { flex: 1; min-width: 0; }
+  .title { font-size: 15px; font-weight: 600; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .sub { color: var(--muted); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  kbd { font: inherit; font-weight: 600; padding: 1px 7px; border-radius: 6px; background: var(--card2); border: 1px solid var(--line); }
+  .stop { flex: none; padding: 8px 14px; border-radius: 10px; background: var(--red-soft); color: var(--red); font-weight: 600; display: none; }
+  .stop:hover { background: var(--red); color: #fff; }
+
+  .listening .orb { background: var(--red); }
+  .listening .orb::before { animation: ring 1.4s ease-out infinite; }
+  .listening .orb::after { animation: ring 1.4s ease-out .7s infinite; }
+  @keyframes ring { from { opacity: .7; transform: scale(1); } to { opacity: 0; transform: scale(1.7); } }
+  .busy .orb { background: var(--card2); color: var(--accent); }
+  .busy .orb svg { display: none; }
+  .busy .orb .spin { display: block; }
+  .spin { display: none; width: 22px; height: 22px; border-radius: 50%; border: 2.5px solid var(--accent-soft); border-top-color: var(--accent); animation: turn .8s linear infinite; }
+  @keyframes turn { to { transform: rotate(360deg); } }
+  .working .stop, .approval .stop { display: block; }
+  .approval .orb { background: var(--amber-soft); color: var(--amber); }
+
+  .reply { margin-top: 10px; padding: 12px 14px; border-radius: 16px; background: var(--card); border: 1px solid var(--line); }
+  .said { max-height: 260px; overflow: auto; user-select: text; white-space: pre-wrap; word-break: break-word; line-height: 1.5; outline: none; }
+  .replybar { display: flex; align-items: center; margin-top: 8px; font-size: 11.5px; color: var(--muted); }
+  .replybar span { flex: 1; }
+  .working .reply, .approval .reply, .listening .reply, .transcribing .reply { display: none; }
+  .ask { display: flex; gap: 8px; margin-top: 10px; }
+  .ask input { flex: 1; min-width: 0; height: 40px; padding: 0 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); color: var(--text); font: inherit; outline: none; user-select: text; }
+  .ask input:focus { border-color: var(--accent); }
+  .ask input::placeholder { color: var(--muted); }
+  .send { width: 40px; height: 40px; border-radius: 12px; background: var(--card2); color: var(--text); display: grid; place-items: center; }
+  .send:hover { background: var(--accent); color: #fff; }
+  .working .ask, .approval .ask, .listening .ask, .transcribing .ask { display: none; }
+
+  .approve { display: none; margin-top: 10px; padding: 14px; border-radius: 16px; background: var(--amber-soft); border: 1px solid rgba(242,184,75,.35); }
+  .approval .approve { display: block; }
+  .approve h3 { margin: 0 0 8px; font-size: 13px; font-weight: 600; color: var(--amber); display: flex; align-items: center; gap: 8px; }
+  .steps { margin: 0; padding: 10px 12px; border-radius: 10px; background: rgba(0,0,0,.28); max-height: 170px; overflow: auto; user-select: text;
+    font: 12.5px/1.55 "Cascadia Mono", Consolas, monospace; white-space: pre-wrap; word-break: break-word; }
+  .choice { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+  .choice button { height: 40px; border-radius: 12px; font-weight: 600; }
+  .yes { background: var(--green); color: #06281b; } .yes:hover { filter: brightness(1.1); }
+  .no { background: var(--card2); } .no:hover { background: var(--red); color: #fff; }
+  .choice small { display: block; font-weight: 400; font-size: 11px; opacity: .75; }
+
+  .drawer { display: none; margin-top: 10px; padding: 12px; border-radius: 16px; background: var(--card); border: 1px solid var(--line); }
+  .drawer.open { display: block; }
+  .drawer h4 { margin: 0 0 8px; font-size: 12px; font-weight: 600; color: var(--muted); display: flex; align-items: center; }
+  .drawer h4 span { flex: 1; }
+  .link { color: var(--accent); font-size: 12px; padding: 2px 6px; border-radius: 6px; } .link:hover { background: var(--accent-soft); }
+  #log, .steps { outline: none; }
+  #log { height: 190px; overflow: auto; user-select: text; font: 11.5px/1.6 "Cascadia Mono", Consolas, monospace; color: #c3c8d4; white-space: pre-wrap; word-break: break-word; }
+  #log .ai { color: var(--text); } #log .dim { color: var(--muted); } #log .err { color: var(--red); } #log .t { color: #5d6373; }
+
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: end; }
+  label { display: block; font-size: 11.5px; color: var(--muted); margin-bottom: 4px; }
+  select, .field { width: 100%; height: 34px; padding: 0 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--card2); color: var(--text); font: inherit; outline: none; }
+  select:focus, .field:focus { border-color: var(--accent); }
+  .field { user-select: text; }
+  .check { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; color: var(--text); font-size: 12.5px; margin: 2px 0; }
+  .check input { accent-color: var(--accent); width: 15px; height: 15px; margin: 0; }
+  .keybox { grid-column: 1 / -1; padding: 12px; border-radius: 12px; background: rgba(0,0,0,.22); border: 1px solid var(--line); display: grid; gap: 8px; }
+  .keyhead { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+  .keyhead #kTitle { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .chip { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 99px; background: var(--card2); color: var(--muted); white-space: nowrap; }
+  .chip.ok { background: rgba(53,194,138,.16); color: var(--green); } .chip.miss { background: var(--amber-soft); color: var(--amber); }
+  .keyrow { display: flex; gap: 8px; }
+  .save { flex: none; height: 34px; padding: 0 16px; border-radius: 10px; background: var(--accent); color: #fff; font-weight: 600; } .save:hover { filter: brightness(1.1); }
+  .note { font-size: 11.5px; color: var(--muted); }
+  .wide { grid-column: 1 / -1; }
+  [hidden] { display: none !important; }
+  .ghost { height: 34px; border-radius: 10px; background: var(--card2); } .ghost:hover { background: #2a2f3a; }
+  ::-webkit-scrollbar { width: 8px; } ::-webkit-scrollbar-thumb { background: #2c313c; border-radius: 4px; }
+</style>
+</head>
+<body>
+<div id="app" class="idle">
+  <div class="top">
+    <div class="brand" id="drag"><span class="dot"></span>Wingsuit</div>
+    <button class="icon" id="tLog" title="Activity"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg></button>
+    <button class="icon" id="tSet" title="Settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
+    <button class="icon" id="bMin" title="Minimise"><svg viewBox="0 0 24 24"><path d="M6 12h12"/></svg></button>
+    <button class="icon close" id="bClose" title="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+  </div>
+
+  <div class="bar">
+    <button class="orb" id="orb" title="Hold to talk">
+      <svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+      <span class="spin"></span>
+    </button>
+    <div class="who">
+      <div class="title" id="title"></div>
+      <div class="sub" id="sub"></div>
+    </div>
+    <button class="stop" id="bStop" title="Ctrl+Alt+Q">Stop</button>
+  </div>
+
+  <div class="reply" id="reply" hidden>
+    <div class="said" id="said"></div>
+    <div class="replybar"><span id="replyHint"></span><button class="link" id="bNew">New task</button></div>
+  </div>
+
+  <div class="ask">
+    <input id="task" placeholder="Or type a task and press Enter" spellcheck="false" autocomplete="off">
+    <button class="send" id="bSend" title="Start"><svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
+  </div>
+
+  <div class="approve">
+    <h3><svg viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 4.5-3.2 7.8-8 9-4.8-1.200-8-4.500-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg><span id="askTitle">Allow this?</span></h3>
+    <pre class="steps" id="steps"></pre>
+    <div class="choice">
+      <button class="yes" id="bYes">Approve<small id="kYes">Ctrl+Alt+Y</small></button>
+      <button class="no" id="bNo">Deny<small id="kNo">Ctrl+Alt+N</small></button>
+    </div>
+  </div>
+
+  <div class="drawer" id="dLog">
+    <h4><span>Activity</span><button class="link" id="bCopy">Copy all</button></h4>
+    <div id="log"></div>
+  </div>
+
+  <div class="drawer" id="dSet">
+    <h4><span>Settings</span></h4>
+    <div class="grid">
+      <div><label for="sProvider">AI provider</label><select id="sProvider"></select></div>
+      <div><label for="sModel">Model</label><select id="sModel"></select></div>
+      <input class="field wide" id="sModelOther" spellcheck="false" placeholder="Type the exact model name" hidden>
+      <div><label for="sMode">Approval</label><select id="sMode">
+        <option value="0">Smart</option><option value="1">Ask every step</option><option value="2">Full control</option></select></div>
+      <div><label for="sLang">Voice language</label><select id="sLang"></select></div>
+      <div><label for="sVoiceQ">Voice accuracy</label><select id="sVoiceQ">
+        <option value="0">Faster</option><option value="1">More accurate</option></select></div>
+      <div><label for="sWords">Words to recognise</label><input class="field" id="sWords" spellcheck="false" placeholder="e.g. Priya, Tally, Zerodha"></div>
+      <label class="check"><input type="checkbox" id="sAuto">Start the task as soon as I finish speaking</label>
+      <div class="keybox">
+        <div class="keyhead"><span id="kTitle">API key</span><span class="chip" id="kChip"></span><button class="link" id="kGet">Get a key</button></div>
+        <input class="field" id="kUrl" spellcheck="false" placeholder="Server address ending in /chat/completions">
+        <div class="keyrow" id="kRow"><input class="field" type="password" id="kInput" spellcheck="false" autocomplete="off"><button class="save" id="kSave">Save</button></div>
+        <div class="note"><span id="kNote"></span> <button class="link" id="kRemove">Remove key</button></div>
+      </div>
+      <button class="ghost wide" id="bFolder">Open data folder</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const host = window.chrome && window.chrome.webview;
+const send = (type, data) => host && host.postMessage(Object.assign({ type }, data || {}));
+const app = $("app");
+let providers = [], logLines = [];
+
+const idleTitle = 'Hold <kbd>Right Ctrl</kbd> and speak';
+function setState(s) {
+  const busy = s.state === "working" || s.state === "transcribing";
+  app.className = s.state + (busy ? " busy" : "");
+  if (s.state === "idle") {
+    $("title").innerHTML = idleTitle;
+    $("sub").textContent = s.continuing ? "to reply or give the next step" : "Release when you have finished";
+    $("reply").hidden = !s.reply;
+    $("said").textContent = s.reply || "";
+    $("said").scrollTop = 0;
+    $("replyHint").textContent = s.continuing ? "Your next command continues this conversation" : "";
+    $("bNew").hidden = !s.continuing;
+    $("task").placeholder = s.continuing ? "Or type your reply and press Enter" : "Or type a task and press Enter";
+  }
+  else { $("title").textContent = s.title || ""; $("sub").textContent = s.sub || ""; }
+  if (s.state === "approval") {
+    const text = s.steps || "";
+    const many = /^\d+\. /m.test(text);
+    $("askTitle").textContent = many ? "Allow these steps?" : "Allow this step?";
+    $("steps").textContent = many ? text.replace(/^[^\n]*\n/, "") : text;
+  }
+  reportSize();
+}
+
+function addLog(line) {
+  logLines.push(line);
+  const row = document.createElement("div");
+  const m = line.match(/^(\d\d:\d\d:\d\d)\s\s(.*)$/s);
+  const body = m ? m[2] : line;
+  if (m) { const t = document.createElement("span"); t.className = "t"; t.textContent = m[1] + "  "; row.appendChild(t); }
+  row.appendChild(document.createTextNode(body || "\u00a0"));
+  row.className = /^AI: /.test(body) ? "ai" : /error|denied|Stopped|failed|Could not/i.test(body) ? "err" : /^\s/.test(body) ? "dim" : "";
+  $("log").appendChild(row);
+  $("log").scrollTop = $("log").scrollHeight;
+}
+
+function keyInfo(k) {
+  $("kTitle").textContent = k.custom ? "Custom server" : k.name + " API key";
+  $("kUrl").hidden = !k.custom;
+  if (k.custom) $("kUrl").value = k.customUrl || "";
+  const local = !k.needsKey && !k.custom;
+  $("kRow").hidden = local;
+  $("kGet").hidden = !k.hasLink;
+  $("kRemove").hidden = !k.hasKey;
+  $("kInput").value = "";
+  $("kInput").placeholder = k.hasKey ? "Paste a new key to replace it" : k.custom ? "API key, if the server needs one" : "Paste your key here";
+  const chip = $("kChip");
+  chip.className = "chip" + (k.hasKey ? " ok" : k.needsKey ? " miss" : "");
+  chip.textContent = k.hasKey ? "Saved" : k.needsKey ? "Not set" : local ? "Not needed" : "Optional";
+  $("kNote").textContent = local ? "This provider runs on your PC, so no key is needed."
+    : k.hasKey ? "Ends in " + k.tail + ". Stored encrypted on this PC, for your Windows account only."
+    : "The key is stored encrypted on this PC, for your Windows account only.";
+}
+
+const OTHER = "__other";
+const LANGS = [["en", "English"], ["auto", "Auto-detect"],
+  ["fr", "French"], ["de", "German"], ["hi", "Hindi"], ["it", "Italian"], ["ja", "Japanese"],
+  ["pt", "Portuguese"], ["ru", "Russian"], ["es", "Spanish"]];
+
+function option(select, value, text) { const o = document.createElement("option"); o.value = value; o.textContent = text; select.appendChild(o); }
+
+// The Model list shows this provider's known models, plus "Other" for typing any name.
+function fillModels(list, model, note) {
+  const sel = $("sModel"), other = $("sModelOther");
+  sel.innerHTML = "";
+  for (const m of list) option(sel, m, m);
+  option(sel, OTHER, list.length ? "Other model..." : (note || "Type a model name"));
+  const known = list.includes(model);
+  sel.value = known ? model : OTHER;
+  other.hidden = known;
+  other.value = known ? "" : (model || "");
+  reportSize();
+}
+
+function init(d) {
+  providers = d.providers;
+  $("sProvider").innerHTML = "";
+  providers.forEach((p, i) => { const o = document.createElement("option"); o.value = i; o.textContent = p; $("sProvider").appendChild(o); });
+  $("sLang").innerHTML = "";
+  for (const [code, name] of LANGS) option($("sLang"), code, name);
+  if (!LANGS.some(l => l[0] === d.lang)) option($("sLang"), d.lang, d.lang);
+  $("sProvider").value = d.provider; $("sMode").value = d.mode; $("sLang").value = d.lang; $("sAuto").checked = d.autoStart;
+  $("sVoiceQ").value = d.voiceAccurate ? "1" : "0"; $("sWords").value = d.voiceWords || "";
+  fillModels(d.models, d.model, d.modelNote);
+  keyInfo(d.key);
+  if ("stopKey" in d) { $("bStop").title = d.stopKey || "No hotkey available"; $("kYes").textContent = d.yesKey || "\u00a0"; $("kNo").textContent = d.noKey || "\u00a0"; }
+  if (d.openSettings) toggle("dSet", "tSet", true);
+}
+
+if (host) host.addEventListener("message", e => {
+  const d = e.data;
+  if (d.type === "state") setState(d);
+  else if (d.type === "log") addLog(d.line);
+  else if (d.type === "init") init(d);
+  else if (d.type === "models") fillModels(d.models, d.model, d.modelNote);
+  else if (d.type === "key") keyInfo(d.key);
+  else if (d.type === "needKey") { toggle("dSet", "tSet", true); $("kInput").focus(); }
+  else if (d.type === "task") $("task").value = d.text;
+  else if (d.type === "capped") document.documentElement.classList.toggle("capped", !!d.on);
+});
+
+function toggle(drawer, button, force) {
+  const open = $(drawer).classList.toggle("open", force);
+  $(button).classList.toggle("on", open);
+  if (open && drawer === "dLog") $("log").scrollTop = $("log").scrollHeight;
+  reportSize();
+}
+function reportSize() { requestAnimationFrame(() => send("size", { height: Math.ceil(app.getBoundingClientRect().height) })); }
+new ResizeObserver(reportSize).observe(app);
+
+$("tLog").onclick = () => toggle("dLog", "tLog");
+$("tSet").onclick = () => toggle("dSet", "tSet");
+$("bMin").onclick = () => send("minimize");
+$("bClose").onclick = () => send("close");
+$("drag").onmousedown = e => { if (e.button === 0) send("drag"); };
+$("orb").onmousedown = e => { if (e.button === 0) send("talkDown"); };
+$("orb").onmouseup = () => send("talkUp");
+$("orb").onmouseleave = e => { if (e.buttons & 1) send("talkUp"); };
+$("bStop").onclick = () => send("stop");
+$("bNew").onclick = () => send("newTask");
+$("bYes").onclick = () => send("approve");
+$("bNo").onclick = () => send("deny");
+const start = () => { const t = $("task").value.trim(); if (t) send("start", { task: t }); };
+$("bSend").onclick = start;
+$("task").onkeydown = e => { if (e.key === "Enter") start(); };
+$("bCopy").onclick = () => { send("copyLog", { text: logLines.join("\r\n") }); $("bCopy").textContent = "Copied"; setTimeout(() => $("bCopy").textContent = "Copy all", 1200); };
+$("sProvider").onchange = e => send("setProvider", { index: +e.target.value });
+$("sModel").onchange = e => {
+  const other = e.target.value === OTHER;
+  $("sModelOther").hidden = !other;
+  if (other) { $("sModelOther").focus(); send("setModel", { text: $("sModelOther").value }); }
+  else send("setModel", { text: e.target.value });
+  reportSize();
+};
+$("sModelOther").onchange = e => send("setModel", { text: e.target.value });
+$("sMode").onchange = e => send("setMode", { index: +e.target.value });
+$("sLang").onchange = e => send("setLang", { text: e.target.value });
+$("sAuto").onchange = e => send("setAutoStart", { on: e.target.checked });
+$("sVoiceQ").onchange = e => send("setVoiceAccurate", { on: e.target.value === "1" });
+$("sWords").onchange = e => send("setVoiceWords", { text: e.target.value });
+const saveKey = () => { const k = $("kInput").value.trim(); if (k) send("saveKey", { key: k }); };
+$("kSave").onclick = saveKey;
+$("kInput").onkeydown = e => { if (e.key === "Enter") saveKey(); };
+$("kRemove").onclick = () => send("removeKey");
+$("kGet").onclick = () => send("getKey");
+$("kUrl").onchange = e => send("setCustomUrl", { text: e.target.value });
+$("bFolder").onclick = () => send("openFolder");
+document.addEventListener("contextmenu", e => { if (!e.target.closest("#log, .steps, .said, input")) e.preventDefault(); });
+
+// Preview outside the app: ui.html#idle, #listening, #working, #approval, #send, #done, #log, #settings
+if (!host) {
+  const demo = location.hash.slice(1) || "idle";
+  init({ providers: ["Claude (Anthropic)", "OpenAI", "Google Gemini", "OpenRouter", "Ollama (local)"], provider: 0, mode: 0, lang: "en", autoStart: true,
+    models: ["claude-sonnet-5-5", "claude-haiku-5-5", "claude-opus-5-5"], model: "claude-sonnet-5-5",
+    key: demo === "nokey" ? { name: "OpenAI", needsKey: true, hasKey: false, hasLink: true } : demo === "custom" ? { name: "Custom", custom: true, customUrl: "", needsKey: false, hasKey: false }
+       : { name: "Claude (Anthropic)", needsKey: true, hasKey: true, tail: "\u2022\u2022\u2022\u2022x7Qa", hasLink: true } });
+  const states = {
+    idle: { state: "idle" },
+    question: { state: "idle", continuing: true, reply: 'Chrome is open on the "Who\'s using Chrome?" screen, but I couldn\'t tell which profile you meant, so I haven\'t opened one. The closest are:\n\n- Work (the profile named "Work")\n- Personal under "Your Chrome"\n- Guest\n\nWhich profile should I open?' },
+    done: { state: "idle", continuing: true, reply: "Notepad is open now, showing a blank untitled document." },
+    listening: { state: "listening", title: "Listening...", sub: "Release Right Ctrl to send" },
+    working: { state: "working", title: "I'll open Notepad with the Run dialog.", sub: "Open Notepad and write a shopping list" },
+    approval: { state: "approval", title: "Waiting for you", sub: "Open Notepad and write a shopping list",
+      steps: 'The AI wants to do these 2 steps:\r\n1. CLICK at (480, 250)\r\n2. TYPE: "Shopping List\nPotato 2 kg\nOnion 1 kg\nTomato 4 kg"' },
+    send: { state: "approval", title: "Waiting for you", sub: "Email the report to Priya and send it",
+      steps: 'CLICK "Send"\r\n(The control under the pointer is "Send". Sending, deleting, paying and similar actions always ask.)' },
+  };
+  setState(states[demo] || states.idle);
+  if (demo === "nokey" || demo === "custom") toggle("dSet", "tSet", true);
+  if (demo === "other") { fillModels(["claude-sonnet-5-5", "claude-haiku-5-5", "claude-opus-5-5"], "claude-fable-5-2"); toggle("dSet", "tSet", true); }
+  if (demo === "local") { fillModels([], "", "No models found. Type a name"); toggle("dSet", "tSet", true); }
+  if (demo === "log" || demo === "settings") {
+    ["11:14:30  Task: Open Notepad.", "11:14:30     (using Claude (Anthropic), model claude-sonnet-5-5)", "11:14:33  AI: I'll open Notepad with the Run dialog.",
+     "11:14:33     (step 1: model replied in 2.4s)", "11:14:33     auto: PRESS KEY: super+r", "11:14:35     auto: TYPE: \"notepad\"", "11:14:35     auto: PRESS KEY: Return",
+     "11:14:41  AI: Notepad is open now, showing a blank untitled document.", "11:14:41  Done. Tokens used: 11,246 in (11,240 from cache), 166 out."].forEach(addLog);
+    toggle(demo === "log" ? "dLog" : "dSet", demo === "log" ? "tLog" : "tSet", true);
+  }
+}
+send("ready");
+</script>
+</body>
+</html>
