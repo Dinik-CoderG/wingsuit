@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/banner.png" alt="Wingsuit: an AI that uses your Windows PC, and asks before anything risky" width="100%"></p>
+
 # Wingsuit: Skydive for Windows, open source
 
 **An AI that uses your Windows PC, and asks before anything risky.** Type or speak a task; the AI looks at the screen, then clicks and types for you. Wingsuit is a free, open-source alternative to OpenAI's Skydive and to Freefall, built natively for Windows. It works with Claude, OpenAI, Gemini, OpenRouter or a local model, using your own API key.
@@ -10,17 +12,6 @@ Wingsuit is an independent project. It is not affiliated with OpenAI or with the
 > - **It controls your real mouse and keyboard.** A wrong click is a real click. Start with low-stakes tasks.
 > - **Screenshots of your screen are sent to the AI provider you choose,** unless you use a local model (Ollama or LM Studio). Close anything private first.
 > - **This is an early preview,** tested by hand on one Windows 11 PC. Expect bugs. Emergency stop is **Ctrl+Alt+Q**.
-
-## Wingsuit vs Skydive vs Freefall
-
-| | Wingsuit | OpenAI Skydive | Freefall |
-|---|---|---|---|
-| Runs on | Windows 10 and 11 | macOS | macOS |
-| Source | Open, MIT | Closed | Open, MIT |
-| Cost | Free; you pay your AI provider, or nothing with a local model | Needs a paid ChatGPT plan | Free |
-| AI models | Claude, OpenAI, Gemini, OpenRouter, Ollama, LM Studio | OpenAI's own | See its repository |
-
-As of 16 December 2026. Check each project's own page for current details.
 
 ## Run it
 

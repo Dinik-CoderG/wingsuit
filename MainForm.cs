@@ -63,6 +63,7 @@ internal sealed class MainForm : Form
     public MainForm()
     {
         Text = "Wingsuit";
+        try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { /* keep the default icon */ }
         AutoScaleMode = AutoScaleMode.None;
         FormBorderStyle = FormBorderStyle.None;
         BackColor = Color.FromArgb(16, 18, 22);
