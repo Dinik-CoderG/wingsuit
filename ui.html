@@ -40,7 +40,7 @@
   .stop:hover { background: var(--red); color: #fff; }
 
   .listening .orb { background: var(--red); }
-  .listening .orb::before { animation: ring 1.4s ease-out infinite; }
+  .listening .orb::before, .armed .orb::before { animation: ring 1.4s ease-out infinite; }
   .listening .orb::after { animation: ring 1.4s ease-out .7s infinite; }
   @keyframes ring { from { opacity: .7; transform: scale(1); } to { opacity: 0; transform: scale(1.7); } }
   .busy .orb { background: var(--card2); color: var(--accent); }
@@ -160,6 +160,8 @@
       <div><label for="sMode">Approval</label><select id="sMode">
         <option value="0">Smart</option><option value="1">Ask every step</option><option value="2">Full control</option></select></div>
       <div><label for="sLang">Voice language</label><select id="sLang"></select></div>
+      <div><label for="sVoiceMode">Voice control</label><select id="sVoiceMode">
+        <option value="hold">Hold Right Ctrl</option><option value="toggle">Tap to start and stop</option><option value="open">Keep listening</option></select></div>
       <div><label for="sVoiceQ">Voice accuracy</label><select id="sVoiceQ">
         <option value="0">Faster</option><option value="1">More accurate</option></select></div>
       <div><label for="sWords">Words to recognise</label><input class="field" id="sWords" spellcheck="false" placeholder="e.g. Priya, Tally, Zerodha"></div>
@@ -186,9 +188,14 @@ const idleTitle = 'Hold <kbd>Right Ctrl</kbd> and speak';
 function setState(s) {
   const busy = s.state === "working" || s.state === "transcribing";
   app.className = s.state + (busy ? " busy" : "");
+  app.classList.toggle("armed", s.state === "idle" && !!s.openOn);
   if (s.state === "idle") {
-    $("title").innerHTML = idleTitle;
-    $("sub").textContent = s.continuing ? "to reply or give the next step" : "Release when you have finished";
+    const mode = s.voiceMode || "hold";
+    $("title").innerHTML = mode === "open" ? (s.openOn ? "Listening. Just speak" : 'Tap <kbd>Right Ctrl</kbd> to start listening')
+      : mode === "toggle" ? 'Tap <kbd>Right Ctrl</kbd> and speak' : idleTitle;
+    $("sub").textContent = mode === "open" ? (s.openOn ? "Tap Right Ctrl to stop listening" : "It keeps listening until you tap again")
+      : mode === "toggle" ? (s.continuing ? "to reply or give the next step. Tap again to send" : "Tap again when you have finished")
+      : (s.continuing ? "to reply or give the next step" : "Release when you have finished");
     $("reply").hidden = !s.reply;
     $("said").textContent = s.reply || "";
     $("said").scrollTop = 0;
@@ -263,7 +270,7 @@ function init(d) {
   $("sLang").innerHTML = "";
   for (const [code, name] of LANGS) option($("sLang"), code, name);
   if (!LANGS.some(l => l[0] === d.lang)) option($("sLang"), d.lang, d.lang);
-  $("sProvider").value = d.provider; $("sMode").value = d.mode; $("sLang").value = d.lang; $("sAuto").checked = d.autoStart;
+  $("sProvider").value = d.provider; $("sMode").value = d.mode; $("sLang").value = d.lang; $("sAuto").checked = d.autoStart; $("sVoiceMode").value = d.voiceMode || "hold";
   $("sVoiceQ").value = d.voiceAccurate ? "1" : "0"; $("sWords").value = d.voiceWords || "";
   fillModels(d.models, d.model, d.modelNote);
   keyInfo(d.key);
@@ -320,6 +327,7 @@ $("sModelOther").onchange = e => send("setModel", { text: e.target.value });
 $("sMode").onchange = e => send("setMode", { index: +e.target.value });
 $("sLang").onchange = e => send("setLang", { text: e.target.value });
 $("sAuto").onchange = e => send("setAutoStart", { on: e.target.checked });
+$("sVoiceMode").onchange = e => send("setVoiceMode", { text: e.target.value });
 $("sVoiceQ").onchange = e => send("setVoiceAccurate", { on: e.target.value === "1" });
 $("sWords").onchange = e => send("setVoiceWords", { text: e.target.value });
 const saveKey = () => { const k = $("kInput").value.trim(); if (k) send("saveKey", { key: k }); };
@@ -343,6 +351,7 @@ if (!host) {
     question: { state: "idle", continuing: true, reply: 'Chrome is open on the "Who\'s using Chrome?" screen, but I couldn\'t tell which profile you meant, so I haven\'t opened one. The closest are:\n\n- Work (the profile named "Work")\n- Personal under "Your Chrome"\n- Guest\n\nWhich profile should I open?' },
     done: { state: "idle", continuing: true, reply: "Notepad is open now, showing a blank untitled document." },
     listening: { state: "listening", title: "Listening...", sub: "Release Right Ctrl to send" },
+    open: { state: "idle", voiceMode: "open", openOn: true },
     working: { state: "working", title: "I'll open Notepad with the Run dialog.", sub: "Open Notepad and write a shopping list" },
     approval: { state: "approval", title: "Waiting for you", sub: "Open Notepad and write a shopping list",
       steps: 'The AI wants to do these 2 steps:\r\n1. CLICK at (480, 250)\r\n2. TYPE: "Shopping List\nPotato 2 kg\nOnion 1 kg\nTomato 4 kg"' },

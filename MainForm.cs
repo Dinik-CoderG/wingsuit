@@ -32,6 +32,10 @@ internal sealed class MainForm : Form
     private string _model = "", _lang = "en";
     private string[] _liveModels = [];           // models reported by a local server (Ollama, LM Studio)
     private bool _autoStart = true, _voiceAccurate;
+    private string _voiceMode = "hold";          // hold = hold Right Ctrl; toggle = tap to start and stop; open = keep listening
+    private bool _openOn;                        // "keep listening" is currently switched on
+    private bool _openHold;                      // heard text is waiting in the box for Enter; do not listen over it
+    private const int TapMs = 700;               // Right Ctrl pressed and released alone within this long is a tap
     private string _voiceWords = "";
     private Provider CurrentProvider => Provider.All[_providerIndex];
 
@@ -78,6 +82,7 @@ internal sealed class MainForm : Form
         _lang = (string?)_settings["speechLanguage"] is { Length: > 0 } l ? l : "en";
         _autoStart = (bool?)_settings["autoStart"] ?? true;
         _voiceAccurate = (bool?)_settings["voiceAccurate"] ?? false;
+        _voiceMode = (string?)_settings["voiceMode"] is "toggle" or "open" ? (string)_settings["voiceMode"]! : "hold";
         _voiceWords = (string?)_settings["voiceWords"] ?? "";
 
         _voice = new Voice(AppendLog) { Accurate = _voiceAccurate, Words = _voiceWords };
@@ -108,7 +113,7 @@ internal sealed class MainForm : Form
         Win32.DwmSetWindowAttribute(Handle, 33, ref round, sizeof(int));
 
         if (_stopKey.Length > 0)
-            AppendLog($"Ready. Emergency stop: {_stopKey}. Voice: hold Right Ctrl, speak, release.");
+            AppendLog($"Ready. Emergency stop: {_stopKey}. Voice: {VoiceHowTo()}.");
         else
         {
             AppendLog("WARNING: no emergency-stop hotkey could be registered (other programs are using them). Use the Stop button.");
@@ -166,7 +171,7 @@ internal sealed class MainForm : Form
     {
         if (m.Msg == Win32.WM_HOTKEY)
         {
-            if (m.WParam == HotkeyId) StopTask($"Stopped by {_stopKey}.");
+            if (m.WParam == HotkeyId) { StopListening(); StopTask($"Stopped by {_stopKey}."); }
             else if (m.WParam == ApproveHotkeyId) _approval?.TrySetResult(true);
             else if (m.WParam == DenyHotkeyId) _approval?.TrySetResult(false);
         }
@@ -208,10 +213,17 @@ internal sealed class MainForm : Form
             case "idle":
                 if (_lastResult.Length > 0) m["reply"] = _lastResult;
                 m["continuing"] = SessionUsable();
+                m["voiceMode"] = _voiceMode;
+                m["openOn"] = _openOn;
                 break;
             case "listening":
                 m["title"] = "Listening...";
-                m["sub"] = _talkFromHotkey ? "Release Right Ctrl to send" : "Release to send";
+                m["sub"] = _voiceMode switch
+                {
+                    "open" => "Pause when you have finished",
+                    "toggle" => _talkFromHotkey ? "Tap Right Ctrl again to send" : "Click again to send",
+                    _ => _talkFromHotkey ? "Release Right Ctrl to send" : "Release to send",
+                };
                 break;
             case "transcribing":
                 m["title"] = "Transcribing...";
@@ -296,7 +308,7 @@ internal sealed class MainForm : Form
                     ["provider"] = _providerIndex, ["models"] = ModelList(), ["model"] = _model, ["key"] = KeyInfo(),
                     ["modelNote"] = "Type a name",
                     ["stopKey"] = _stopKey, ["yesKey"] = _yesKey, ["noKey"] = _noKey,
-                    ["mode"] = _modeIndex, ["lang"] = _lang, ["autoStart"] = _autoStart,
+                    ["mode"] = _modeIndex, ["lang"] = _lang, ["autoStart"] = _autoStart, ["voiceMode"] = _voiceMode,
                     ["voiceAccurate"] = _voiceAccurate, ["voiceWords"] = _voiceWords,
                     ["openSettings"] = _settings["provider"] is null || MissingKeyOrServer(),
                 });
@@ -316,8 +328,24 @@ internal sealed class MainForm : Form
             case "minimize": WindowState = FormWindowState.Minimized; break;
             case "close": Close(); break;
 
-            case "talkDown": BeginTalk(fromHotkey: false); break;
-            case "talkUp": if (!_talkFromHotkey) await EndTalkAsync(); break;
+            case "talkDown":
+                if (_voiceMode == "hold") BeginTalk(fromHotkey: false);
+                else await ToggleTalkAsync(fromHotkey: false);
+                break;
+            case "talkUp": if (_voiceMode == "hold" && !_talkFromHotkey) await EndTalkAsync(); break;
+            case "setVoiceMode":
+                StopListening();
+                if (_voice.IsRecording && !_transcribing) { _voice.Cancel(); SetState("idle"); }
+                _voiceMode = (string?)msg!["text"] is "toggle" or "open" ? (string)msg["text"]! : "hold";
+                SaveChoices();
+                PushState();
+                if (_voiceMode == "open")
+                    MessageBox.Show(this,
+                        "With Keep listening, tap Right Ctrl once and Wingsuit listens for commands until you tap it again. " +
+                        "Anything the microphone hears clearly can become a command, including other people, a video or a call.\n\n" +
+                        "Use it in a quiet room, and tap Right Ctrl to stop listening when you are done. Audio is still processed only on this PC.",
+                        "Keep listening", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                break;
             case "start":
                 _task = ((string?)msg!["task"] ?? "").Trim();
                 await StartAsync();
@@ -420,6 +448,7 @@ internal sealed class MainForm : Form
         _settings["speechLanguage"] = _lang;
         _settings["autoStart"] = _autoStart;
         _settings["voiceAccurate"] = _voiceAccurate;
+        _settings["voiceMode"] = _voiceMode;
         _settings["voiceWords"] = _voiceWords;
         LocalStore.SaveSettings(_settings);
     }
@@ -441,6 +470,9 @@ internal sealed class MainForm : Form
     private async Task StartAsync(bool fromVoice = false)
     {
         if (_running) return;
+        _openHold = false;
+        // A typed task takes over from a hands-free recording that is waiting for speech.
+        if (!fromVoice && _voice.IsRecording && !_transcribing) _voice.Cancel();
         string task = _task.Trim();
         if (task.Length == 0) return;
 
@@ -609,8 +641,81 @@ internal sealed class MainForm : Form
     }
 
     // -----------------------------------------------------------------------
-    // Voice: hold Right Ctrl (or the round button), speak, release.
+    // Voice: hold Right Ctrl (or the round button), speak, release. Settings also offers
+    // "tap to start and stop" and "keep listening"; see PollTapModesAsync.
     // -----------------------------------------------------------------------
+    private string VoiceHowTo() => _voiceMode switch
+    {
+        "toggle" => "tap Right Ctrl, speak, tap again",
+        "open" => "tap Right Ctrl to start listening, tap again to stop",
+        _ => "hold Right Ctrl, speak, release",
+    };
+
+    /// <summary>Switches "keep listening" off and drops anything being recorded for it.</summary>
+    private void StopListening()
+    {
+        if (!_openOn) return;
+        _openOn = false;
+        _openHold = false;
+        if (_voice.IsRecording && !_transcribing) _voice.Cancel();
+        AppendLog("Stopped listening.");
+        if (_state == "listening") SetState("idle"); else PushState();
+    }
+
+    /// <summary>A tap of Right Ctrl, or a click on the round button, in the two tap modes.</summary>
+    private async Task ToggleTalkAsync(bool fromHotkey)
+    {
+        if (_voiceMode == "open")
+        {
+            if (_openOn) { StopListening(); return; }
+            _openOn = true;
+            _openHold = false;
+            AppendLog("Listening. Speak a command; tap Right Ctrl to stop listening.");
+            PushState();
+            return;
+        }
+        if (_voice.IsRecording) await EndTalkAsync();
+        else BeginTalk(fromHotkey);
+    }
+
+    /// <summary>
+    /// The two tap modes. A tap is Right Ctrl pressed and released on its own within 700 ms;
+    /// Right Ctrl held with another key is an ordinary shortcut and is ignored.
+    /// </summary>
+    private async Task PollTapModesAsync(bool down)
+    {
+        bool wasDown = _ctrlWasDown;
+        _ctrlWasDown = down;
+        if (down && !wasDown)
+        {
+            _ctrlCandidate = !OtherKeyDown();
+            _ctrlDownAt = DateTime.UtcNow;
+        }
+        else if (down && _ctrlCandidate && OtherKeyDown()) _ctrlCandidate = false;
+        else if (!down && wasDown)
+        {
+            bool tap = _ctrlCandidate && (DateTime.UtcNow - _ctrlDownAt).TotalMilliseconds <= TapMs;
+            _ctrlCandidate = false;
+            if (tap) { await ToggleTalkAsync(fromHotkey: true); return; }
+        }
+
+        if (_voiceMode != "open" || !_openOn || _transcribing) return;
+        if (_voice.IsRecording)
+        {
+            if (_voice.HeardPause) await EndTalkAsync();
+            else if (_voice.HearingSpeech && _state == "idle") SetState("listening");
+        }
+        else if (!_running && !_openHold && _state == "idle")
+        {
+            // Wait for the next command. The microphone is closed while a task runs.
+            if (!_voice.Start(_lang, handsFree: true))
+            {
+                _openOn = false;
+                Finish("Could not start the microphone. See Activity for details.");
+            }
+        }
+    }
+
     private void BeginTalk(bool fromHotkey)
     {
         if (_voice.IsRecording || _transcribing) return;
@@ -643,6 +748,12 @@ internal sealed class MainForm : Form
         {
             _ctrlWasDown = down;
             await EndTalkAsync();
+            return;
+        }
+
+        if (_voiceMode != "hold")
+        {
+            await PollTapModesAsync(down);
             return;
         }
 
@@ -704,7 +815,14 @@ internal sealed class MainForm : Form
         try
         {
             heard = await _voice.StopAndTranscribeAsync(_lang, CancellationToken.None);
-            if (heard is null) problem = "Didn't catch that. Hold Right Ctrl, speak, then release.";
+            if (heard is not null && _voiceMode == "open" && NoiseText.IsPhantom(heard))
+            {
+                AppendLog($"   (ignored background sound, heard as \"{heard}\")");
+                heard = null;
+            }
+            if (heard is null) problem = _voiceMode == "toggle"
+                ? "Didn't catch that. Tap Right Ctrl, speak, then tap again."
+                : "Didn't catch that. Hold Right Ctrl, speak, then release.";
             else AppendLog($"Heard: {heard}");
         }
         catch (Exception ex)
@@ -716,6 +834,8 @@ internal sealed class MainForm : Form
 
         if (heard is null)
         {
+            // Hands-free: a noise is not worth a message; just go back to waiting.
+            if (_voiceMode == "open" && _openOn) { SetState("idle"); return; }
             AppendLog(problem!);
             Finish(problem!);
             return;
@@ -731,6 +851,7 @@ internal sealed class MainForm : Form
         else
         {
             // Put the words in the box so they can be checked and edited before starting.
+            _openHold = _voiceMode == "open";
             _lastResult = "Check the text in the box, then press Enter.";
             SetState("idle");
             Post(new JsonObject { ["type"] = "task", ["text"] = heard });

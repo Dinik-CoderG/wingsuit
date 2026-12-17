@@ -6,7 +6,7 @@ using Whisper.net.Ggml;
 namespace Wingsuit;
 
 /// <summary>
-/// Push-to-talk voice input. Records the microphone into memory and transcribes it
+/// Voice input: push-to-talk, tap-to-talk, or hands-free. Records the microphone into memory and transcribes it
 /// with a local Whisper model. Audio never leaves this PC and is never written to disk.
 /// </summary>
 internal sealed class Voice : IDisposable
@@ -40,6 +40,8 @@ internal sealed class Voice : IDisposable
     private readonly object _lock = new();
     private WaveIn? _mic;
     private MemoryStream? _pcm;
+    private SpeechGate? _gate;                      // set only while listening hands-free
+    private const double PreRollSeconds = 0.6;      // audio kept from just before speech starts
     private WhisperFactory? _factory;
     private string? _factoryPath;
 
@@ -53,24 +55,52 @@ internal sealed class Voice : IDisposable
         get { lock (_lock) return _pcm is not null && _pcm.Length >= MaxSeconds * SampleRate * 2 - 4096; }
     }
 
+    /// <summary>Hands-free: true once speech has begun.</summary>
+    public bool HearingSpeech { get { lock (_lock) return _gate?.Speaking == true; } }
+
+    /// <summary>Hands-free: true once the speaker has paused long enough to be finished.</summary>
+    public bool HeardPause { get { lock (_lock) return _gate?.Finished == true; } }
+
     private static bool IsEnglish(string language) => language.Trim().Equals("en", StringComparison.OrdinalIgnoreCase);
     private GgmlType ModelFor(string language) => IsEnglish(language) ? EnglishModel : MultilingualModel;
     private static string PathFor(GgmlType model) => Path.Combine(ModelDir, $"ggml-{model.ToString().ToLowerInvariant()}.bin");
 
     /// <summary>Starts recording. Returns false (and logs why) if no microphone is usable.</summary>
-    public bool Start(string language)
+    /// <param name="handsFree">Wait for speech and notice its end, instead of recording until told to stop.</param>
+    public bool Start(string language, bool handsFree = false)
     {
         if (IsRecording) return true;
         try
         {
             _pcm = new MemoryStream();
+            _gate = handsFree ? new SpeechGate() : null;
             _mic = new WaveIn { WaveFormat = new WaveFormat(SampleRate, 16, 1), BufferMilliseconds = 50 };
             _mic.DataAvailable += (_, e) =>
             {
                 lock (_lock)
                 {
-                    if (_pcm is not null && _pcm.Length < MaxSeconds * SampleRate * 2)
-                        _pcm.Write(e.Buffer, 0, e.BytesRecorded);
+                    if (_pcm is null || _pcm.Length >= MaxSeconds * SampleRate * 2) return;
+                    _pcm.Write(e.Buffer, 0, e.BytesRecorded);
+                    if (_gate is null) return;
+
+                    int n = e.BytesRecorded / 2;
+                    if (n == 0) return;
+                    double energy = 0;
+                    for (int i = 0; i < n; i++)
+                    {
+                        double v = BitConverter.ToInt16(e.Buffer, i * 2) / 32768.0;
+                        energy += v * v;
+                    }
+                    _gate.Feed(Math.Sqrt(energy / n), (double)n / SampleRate);
+
+                    // Until speech starts, keep only the last moment of audio, so silence never piles up.
+                    int keep = (int)(PreRollSeconds * SampleRate) * 2;
+                    if (!_gate.Speaking && !_gate.Finished && _pcm.Length > keep)
+                    {
+                        var tail = new MemoryStream();
+                        tail.Write(_pcm.GetBuffer(), (int)_pcm.Length - keep, keep);
+                        _pcm = tail;
+                    }
                 }
             };
             _mic.StartRecording();
@@ -80,6 +110,7 @@ internal sealed class Voice : IDisposable
             _mic?.Dispose();
             _mic = null;
             _pcm = null;
+            _gate = null;
             _log($"Could not start the microphone: {ex.Message}");
             return false;
         }
@@ -105,6 +136,7 @@ internal sealed class Voice : IDisposable
         {
             samples = ToFloat(_pcm!.GetBuffer(), (int)_pcm.Length);
             _pcm = null;
+            _gate = null;
         }
 
         double seconds = (double)samples.Length / SampleRate;
@@ -170,6 +202,7 @@ internal sealed class Voice : IDisposable
         try { _mic?.StopRecording(); } catch { }
         _mic?.Dispose();
         _mic = null;
+        lock (_lock) _gate = null;
         lock (_lock) _pcm = null;
     }
 

@@ -45,6 +45,16 @@ The model must accept images and support tool calling.
 
 Hold **Right Ctrl**, say the task, release. Speech is turned into text on your PC by a local Whisper model (about 140 MB, downloaded once); audio is never saved or uploaded. Settings has the voice language, a more accurate model, and a list of names and words to recognise.
 
+**Voice control** in Settings chooses how listening starts and stops:
+
+| Option | How it works |
+|---|---|
+| **Hold Right Ctrl** (default) | Listens only while the key is held |
+| **Tap to start and stop** | Tap Right Ctrl, speak, tap again to send |
+| **Keep listening** | Tap Right Ctrl once. Each time you speak and then pause, that is a command. Tap again to stop listening |
+
+With **Keep listening**, anything the microphone hears clearly can become a command, including other people or a video, so use it in a quiet room. The microphone is closed while a task is running, and the emergency stop also stops listening.
+
 ## Approval modes
 
 | Mode | What asks |
