@@ -56,6 +56,14 @@ Hold **Right Ctrl**, say the task, release. Speech is turned into text on your P
 
 With **Keep listening**, anything the microphone hears clearly can become a command, including other people or a video, so use it in a quiet room. The microphone is closed while a task is running, and the emergency stop also stops listening.
 
+## Speed
+
+Most of the time in each step is the AI model thinking. Three things help:
+
+- **Pick a faster model**, such as Claude Haiku, for simple commands.
+- **Screenshot size** in Settings: *Smaller (faster)* sends a lighter image. Small on-screen text gets harder for the model to read, so switch back if it starts missing things.
+- Wingsuit already looks at the screen the moment it stops changing, with no fixed pauses. The Activity log shows the time for each step and for the whole command.
+
 ## Approval modes
 
 | Mode | What asks |

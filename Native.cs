@@ -115,6 +115,37 @@ internal static class ScreenGrab
         return Encode(crop, scale);
     }
 
+    /// <summary>A tiny copy of the screen (64 x 36), for cheaply noticing whether anything is still changing.</summary>
+    public static byte[] Fingerprint(Rectangle screen)
+    {
+        const int W = 64, H = 36;
+        using var full = Grab(screen);
+        using var small = new Bitmap(W, H, PixelFormat.Format24bppRgb);
+        using (var g = Graphics.FromImage(small))
+        {
+            g.InterpolationMode = InterpolationMode.HighQualityBilinear;   // averages, so small changes still register
+            g.DrawImage(full, new Rectangle(0, 0, W, H));
+        }
+        var data = small.LockBits(new Rectangle(0, 0, W, H), ImageLockMode.ReadOnly, PixelFormat.Format24bppRgb);
+        try
+        {
+            var bytes = new byte[W * H * 3];
+            for (int y = 0; y < H; y++)
+                Marshal.Copy(data.Scan0 + y * data.Stride, bytes, y * W * 3, W * 3);
+            return bytes;
+        }
+        finally { small.UnlockBits(data); }
+    }
+
+    /// <summary>Average difference per colour value between two fingerprints, 0 (identical) to 255.</summary>
+    public static double Difference(byte[] a, byte[] b)
+    {
+        if (a.Length != b.Length || a.Length == 0) return 255;
+        long sum = 0;
+        for (int i = 0; i < a.Length; i++) sum += Math.Abs(a[i] - b[i]);
+        return (double)sum / a.Length;
+    }
+
     private static Bitmap Grab(Rectangle r)
     {
         var bmp = new Bitmap(r.Width, r.Height, PixelFormat.Format24bppRgb);
@@ -243,10 +274,24 @@ internal static class InputSender
         await TypeKeysAsync(text, ct);
     }
 
+    // The owner's clipboard is put back a moment after a paste, in the background, so typing does not
+    // hold up the next step. If more text is typed before that happens, the original is carried over.
+    private static CancellationTokenSource? _restore;
+    private static string? _ownersClipboard;
+
     private static async Task<bool> TryPasteAsync(string text, CancellationToken ct)
     {
         string? saved = null;
-        try { if (Clipboard.ContainsText()) saved = Clipboard.GetText(); } catch (ExternalException) { }
+        if (_restore is not null)
+        {
+            _restore.Cancel();              // the clipboard still holds our previous text, not the owner's
+            _restore = null;
+            saved = _ownersClipboard;
+        }
+        else
+        {
+            try { if (Clipboard.ContainsText()) saved = Clipboard.GetText(); } catch (ExternalException) { }
+        }
 
         try
         {
@@ -262,18 +307,30 @@ internal static class InputSender
 
         await Task.Delay(60, ct);
         await PressComboAsync("ctrl+v", 1, ct);
-        // Give a slow app time to read the clipboard before the old content goes back;
-        // restoring too early would make it paste the owner's previous clipboard instead.
-        await Task.Delay(700, ct);
+        await Task.Delay(120, ct);
 
-        // Put back what was there before, unless the owner copied something new meanwhile.
+        string pastedText = text.Replace("\r\n", "\n").Replace("\n", "\r\n");
+        _ownersClipboard = saved;
+        var restore = _restore = new CancellationTokenSource();
+        _ = RestoreClipboardLaterAsync(pastedText, saved, restore);
+        return true;
+    }
+
+    /// <summary>
+    /// Gives a slow app time to read the clipboard, then puts back what the owner had there,
+    /// unless they copied something new meanwhile.
+    /// </summary>
+    private static async Task RestoreClipboardLaterAsync(string ours, string? saved, CancellationTokenSource cts)
+    {
+        try { await Task.Delay(700, cts.Token); }
+        catch (OperationCanceledException) { return; }
+        if (ReferenceEquals(_restore, cts)) { _restore = null; _ownersClipboard = null; }
         try
         {
-            bool stillOurs = Clipboard.ContainsText() && Clipboard.GetText() == text.Replace("\r\n", "\n").Replace("\n", "\r\n");
+            bool stillOurs = Clipboard.ContainsText() && Clipboard.GetText() == ours;
             if (stillOurs) { if (saved is not null) Clipboard.SetText(saved); else Clipboard.Clear(); }
         }
         catch (ExternalException) { }
-        return true;
     }
 
     /// <summary>Types any Unicode text key by key, independent of the keyboard layout.</summary>

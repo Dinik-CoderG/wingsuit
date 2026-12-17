@@ -168,7 +168,8 @@ internal static class GenericTool
         HOW TO ACT: call the `{Name}` function. You may call it several times in one reply for an obvious sequence.
         After your actions you receive a fresh screenshot.
         WHEN THE TASK IS DONE: reply with a short message and do NOT call the function. Never call `wait`
-        or `screenshot` just to confirm that you have finished.
+        or `screenshot` just to confirm that you have finished, and never as the last action of a turn:
+        a fresh screenshot is sent to you automatically once the screen has stopped changing.
         COORDINATES: give every position as [x, y] on a 0 to 1000 scale relative to the screenshot:
         [0, 0] is the top-left corner, [1000, 1000] the bottom-right corner, [500, 500] the centre.
         Do not use pixels. Example: a button one tenth of the way across and nine tenths of the way down is [100, 900].
@@ -179,7 +180,8 @@ internal static class GenericTool
         HOW TO ACT: call the `{Name}` function. You may call it several times in one reply for an obvious sequence.
         After your actions you receive a fresh screenshot.
         WHEN THE TASK IS DONE: reply with a short message and do NOT call the function. Never call `wait`
-        or `screenshot` just to confirm that you have finished.
+        or `screenshot` just to confirm that you have finished, and never as the last action of a turn:
+        a fresh screenshot is sent to you automatically once the screen has stopped changing.
         COORDINATES: every screenshot is {s.Width} x {s.Height} pixels. A coordinate is [x, y] in pixels of that
         screenshot, with [0, 0] at the top-left corner. Do not use percentages or a 0-1000 scale.
         """;

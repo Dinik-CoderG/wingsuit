@@ -178,3 +178,36 @@ internal static class NoiseText
         return Phantom.Contains(t);
     }
 }
+
+/// <summary>
+/// Decides when the screen has stopped changing, from a series of "how different is this frame"
+/// numbers. Used so the agent looks as soon as the screen is ready instead of waiting a fixed time.
+/// </summary>
+internal sealed class SettleTracker
+{
+    public const double Threshold = 0.6;     // average change per colour value (0 to 255) that counts as movement
+    private readonly int _minMs, _stillNeeded;
+    private bool _changed;
+    private int _still;
+
+    /// <param name="waitForChange">First wait for something to change (an app opening), then for it to stop.</param>
+    /// <param name="minMs">Never report "settled" earlier than this.</param>
+    public SettleTracker(bool waitForChange, int minMs, int stillNeeded = 2)
+    {
+        _changed = !waitForChange;
+        _minMs = minMs;
+        _stillNeeded = stillNeeded;
+    }
+
+    /// <summary>Feed one new frame's differences. Returns true once the screen counts as settled.</summary>
+    public bool Feed(double fromFirst, double fromPrevious, long elapsedMs)
+    {
+        if (!_changed)
+        {
+            if (fromFirst > Threshold) { _changed = true; _still = 0; }
+            return false;
+        }
+        if (fromPrevious > Threshold) { _still = 0; return false; }
+        return ++_still >= _stillNeeded && elapsedMs >= _minMs;
+    }
+}

@@ -56,6 +56,7 @@ internal sealed class MainForm : Form
     private bool _openHold;                      // heard text is waiting in the box for Enter; do not listen over it
     private const int TapMs = 700;               // the speaking key pressed and released alone within this long is a tap
     private string _voiceWords = "";
+    private bool _smallShots;                    // send smaller screenshots: faster replies, small text harder to read
     private Provider CurrentProvider => Provider.All[_providerIndex];
 
     // What the panel is showing
@@ -104,6 +105,8 @@ internal sealed class MainForm : Form
         _voiceMode = (string?)_settings["voiceMode"] == "open" ? "open" : "hold";
         _talkKeyIndex = Math.Max(0, Array.FindIndex(TalkKeys, k => k.Id == (string?)_settings["talkKey"]));
         _voiceWords = (string?)_settings["voiceWords"] ?? "";
+        _smallShots = (bool?)_settings["smallShots"] ?? false;
+        ApplyShotSize();
 
         _voice = new Voice(AppendLog) { Accurate = _voiceAccurate, Words = _voiceWords };
         _talkTimer.Tick += async (_, _) => await PollTalkKeyAsync();
@@ -262,6 +265,14 @@ internal sealed class MainForm : Form
         Post(m);
     }
 
+    /// <summary>Screenshot size sent to the model. Smaller is quicker to send and to read, but small text blurs.</summary>
+    private void ApplyShotSize()
+    {
+        ScreenGrab.MaxLongEdge = _smallShots ? 1024 : 1280;
+        ScreenGrab.MaxLongEdgeHighRes = _smallShots ? 1280 : 1600;
+        ScreenGrab.JpegQuality = _smallShots ? 70 : 75;
+    }
+
     private void SetState(string state)
     {
         _state = state;
@@ -330,7 +341,7 @@ internal sealed class MainForm : Form
                     ["stopKey"] = _stopKey, ["yesKey"] = _yesKey, ["noKey"] = _noKey,
                     ["mode"] = _modeIndex, ["lang"] = _lang, ["autoStart"] = _autoStart, ["voiceMode"] = _voiceMode, ["talkKey"] = TalkKeys[_talkKeyIndex].Id,
                     ["talkKeys"] = new JsonArray(TalkKeys.Select(k => (JsonNode)new JsonObject { ["id"] = k.Id, ["name"] = k.Name }).ToArray()),
-                    ["voiceAccurate"] = _voiceAccurate, ["voiceWords"] = _voiceWords,
+                    ["voiceAccurate"] = _voiceAccurate, ["voiceWords"] = _voiceWords, ["smallShots"] = _smallShots,
                     ["openSettings"] = _settings["provider"] is null || MissingKeyOrServer(),
                 });
                 foreach (var queued in _queued.ToArray()) Post(queued);
@@ -404,6 +415,12 @@ internal sealed class MainForm : Form
             case "setLang": _lang = ((string?)msg!["text"] ?? "").Trim(); SaveChoices(); break;
             case "setAutoStart": _autoStart = (bool?)msg!["on"] ?? true; SaveChoices(); break;
             case "setVoiceAccurate": _voice.Accurate = _voiceAccurate = (bool?)msg!["on"] ?? false; SaveChoices(); break;
+            case "setSmallShots":
+                _smallShots = (bool?)msg!["on"] ?? false;
+                ApplyShotSize();
+                SaveChoices();
+                AppendLog(_smallShots ? "Screenshots: smaller (faster)." : "Screenshots: normal size.");
+                break;
             case "setVoiceWords": _voice.Words = _voiceWords = ((string?)msg!["text"] ?? "").Trim(); SaveChoices(); break;
             case "setMode":
                 _modeIndex = Math.Clamp((int?)msg!["index"] ?? 0, 0, 2);
@@ -482,6 +499,7 @@ internal sealed class MainForm : Form
         _settings["voiceMode"] = _voiceMode;
         _settings["talkKey"] = TalkKeys[_talkKeyIndex].Id;
         _settings["voiceWords"] = _voiceWords;
+        _settings["smallShots"] = _smallShots;
         LocalStore.SaveSettings(_settings);
     }
 
