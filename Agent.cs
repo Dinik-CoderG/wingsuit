@@ -42,8 +42,9 @@ internal sealed class Agent
         You are operating a Windows PC on behalf of its owner, who is watching and approves your actions.
         - This is Windows: use Windows shortcuts (ctrl+c, alt+Tab, the "super" key opens Start).
         - To open an app, use the Run dialog, NOT Start menu search (search is slow and unreliable):
-          press "super+r", wait 1 second, type the program name (for example notepad, calc, mspaint,
+          press "super+r", type the program name (for example notepad, calc, mspaint,
           explorer, cmd, msedge, chrome, winword, excel, powerpnt, or a full path or URL), then press Return.
+          Do all three in one turn with no `wait` between them: the Run box is ready when the key press returns.
           Fall back to Start menu search only if the Run dialog reports that it cannot find the program.
         - Work fast. Do several obvious steps in one turn whenever you can.
         - Prefer the keyboard to the mouse wherever a shortcut exists: Ctrl+L for a browser's address bar,
@@ -353,7 +354,9 @@ internal sealed class Agent
                 Log($"   {(ranUnasked ? "auto" : "did")}: {Describe(action, input)}");
                 if (image is null && isLast)
                 {
-                    if (action != "screenshot") await SettleAsync(200, 1200, waitForChange: false, ct);
+                    // After launching an app, wait for its window to show up before looking.
+                    if (launching) await SettleAsync(400, 2500, waitForChange: true, ct);
+                    else if (action != "screenshot") await SettleAsync(250, 1200, waitForChange: false, ct);
                     image = Capture();
                 }
                 if (image is not null && _screenNote is not null)
@@ -500,7 +503,7 @@ internal sealed class Agent
 
             case "wait":
                 // Returns early once the screen has changed and settled; otherwise waits the full time asked for.
-                await SettleAsync(300, (int)(Math.Clamp(Num(input["duration"], 1), 0, 30) * 1000), waitForChange: true, ct);
+                await SettleAsync(500, (int)(Math.Clamp(Num(input["duration"], 1), 0, 30) * 1000), waitForChange: true, ct);
                 return ("Waited.", null);
 
             case "zoom":
@@ -571,7 +574,9 @@ internal sealed class Agent
                 var (body, enters) = SplitTrailingEnters(typed);
                 RestoreFocus();
                 await Task.Delay(150, ct);
-                if (body.Length > 0) await InputSender.TypeTextAsync(body, ct, keyByKey: retry);
+                // In the Run box, type key by key: it is short text, and pasting there has proved unreliable.
+                bool intoRunBox = Safety.ForegroundIsRunDialog(_beforeRunKey);
+                if (body.Length > 0) await InputSender.TypeTextAsync(body, ct, keyByKey: retry || intoRunBox);
                 if (enters > 0)
                 {
                     await Task.Delay(120, ct);
@@ -583,8 +588,18 @@ internal sealed class Agent
             case "key":
                 RestoreFocus();
                 await Task.Delay(150, ct);
-                if (Risk.Canonical(mods) == "super+r") _beforeRunKey = Win32.GetForegroundWindow();
+                bool opensRun = Risk.Canonical(mods) == "super+r";
+                if (opensRun) _beforeRunKey = Win32.GetForegroundWindow();
                 await InputSender.PressComboAsync(mods ?? throw new ArgumentException("key needs text."), (int)Num(input["repeat"], 1), ct);
+                if (opensRun)
+                {
+                    // Being visible is not enough: typing sent before the Run box has keyboard focus is lost.
+                    // Wait until Windows reports it as the window in front, then a moment more.
+                    var clock = System.Diagnostics.Stopwatch.StartNew();
+                    while (clock.ElapsedMilliseconds < 2000 && !Safety.ForegroundIsRunDialog(_beforeRunKey))
+                        await Task.Delay(50, ct);
+                    await Task.Delay(250, ct);
+                }
                 return ("Key pressed.", null);
 
             case "hold_key":

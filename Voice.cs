@@ -42,6 +42,7 @@ internal sealed class Voice : IDisposable
     private MemoryStream? _pcm;
     private SpeechGate? _gate;                      // set only while listening hands-free
     private const double PreRollSeconds = 0.6;      // audio kept from just before speech starts
+    private long _speechEnd;                        // hands-free: where in the recording the last loud moment ended
     private WhisperFactory? _factory;
     private string? _factoryPath;
 
@@ -74,6 +75,7 @@ internal sealed class Voice : IDisposable
         {
             _pcm = new MemoryStream();
             _gate = handsFree ? new SpeechGate() : null;
+            _speechEnd = 0;
             _mic = new WaveIn { WaveFormat = new WaveFormat(SampleRate, 16, 1), BufferMilliseconds = 50 };
             _mic.DataAvailable += (_, e) =>
             {
@@ -91,7 +93,10 @@ internal sealed class Voice : IDisposable
                         double v = BitConverter.ToInt16(e.Buffer, i * 2) / 32768.0;
                         energy += v * v;
                     }
-                    _gate.Feed(Math.Sqrt(energy / n), (double)n / SampleRate);
+                    double level = Math.Sqrt(energy / n);
+                    bool loud = level > _gate.Threshold;
+                    _gate.Feed(level, (double)n / SampleRate);
+                    if (loud && _gate.Speaking) _speechEnd = _pcm.Length;
 
                     // Until speech starts, keep only the last moment of audio, so silence never piles up.
                     int keep = (int)(PreRollSeconds * SampleRate) * 2;
@@ -100,6 +105,7 @@ internal sealed class Voice : IDisposable
                         var tail = new MemoryStream();
                         tail.Write(_pcm.GetBuffer(), (int)_pcm.Length - keep, keep);
                         _pcm = tail;
+                        _speechEnd = 0;
                     }
                 }
             };
@@ -127,14 +133,18 @@ internal sealed class Voice : IDisposable
         if (_mic is null) return null;
         language = string.IsNullOrWhiteSpace(language) ? "auto" : language.Trim().ToLowerInvariant();
 
-        await Task.Delay(TailMs, ct);
+        bool handsFree = _gate is not null;
+        if (!handsFree) await Task.Delay(TailMs, ct);     // hands-free already waited through a pause
         float[] samples;
         try { _mic.StopRecording(); } catch { /* device vanished */ }
         _mic.Dispose();
         _mic = null;
         lock (_lock)
         {
-            samples = ToFloat(_pcm!.GetBuffer(), (int)_pcm.Length);
+            // Hands-free: drop the silent pause at the end, so there is less audio to transcribe.
+            long length = _pcm!.Length;
+            if (handsFree && _speechEnd > 0) length = Math.Min(length, _speechEnd + (long)(0.3 * SampleRate) * 2);
+            samples = ToFloat(_pcm.GetBuffer(), (int)length);
             _pcm = null;
             _gate = null;
         }

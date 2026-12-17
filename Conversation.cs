@@ -119,7 +119,7 @@ internal sealed class SpeechGate
 {
     public const double StartSeconds = 0.1;        // this much continuous sound counts as the start of speech
     public const double MinSpeechSeconds = 0.35;   // less sound than this in total is a noise, not a command
-    public const double PauseSeconds = 1.2;        // a pause this long ends the command
+    public const double PauseSeconds = 1.0;        // a pause this long ends the command
 
     private double _floor = 0.004;                 // running estimate of the room's background level
     private double _loudRun, _loudTotal, _quietRun;

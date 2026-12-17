@@ -307,7 +307,7 @@ internal static class InputSender
 
         await Task.Delay(60, ct);
         await PressComboAsync("ctrl+v", 1, ct);
-        await Task.Delay(120, ct);
+        await Task.Delay(300, ct);                  // let the app take the text before the next key arrives
 
         string pastedText = text.Replace("\r\n", "\n").Replace("\n", "\r\n");
         _ownersClipboard = saved;
