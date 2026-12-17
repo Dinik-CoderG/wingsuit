@@ -732,6 +732,7 @@ internal sealed class Agent
     {
         var clock = System.Diagnostics.Stopwatch.StartNew();
         while (clock.ElapsedMilliseconds < 1000 && Win32.GetForegroundWindow() == runBox) await Task.Delay(50, ct);
+        await Task.Delay(250, ct);                  // let the Run box finish fading out, so that is not mistaken for the app
         try
         {
             byte[] start = ScreenGrab.Fingerprint(_screen);
