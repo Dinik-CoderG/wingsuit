@@ -326,15 +326,24 @@ internal sealed class ClaudeBackend(string url, string apiKey, string model) : I
     public void AddResults(IReadOnlyList<ToolOutcome> outcomes)
     {
         var results = new JsonArray();
+        Shot? loose = null;
         foreach (var o in outcomes)
         {
             var content = new JsonArray { TextBlock(o.Text) };
-            if (o.Image is not null) content.Add(ImageBlock(o.Image));
+            // The API refuses a picture inside a result that is marked as an error, so the screenshot
+            // taken after a skipped or failed step is sent as a separate picture after the results.
+            if (o.Image is not null && o.IsError) loose = o.Image;
+            else if (o.Image is not null) content.Add(ImageBlock(o.Image));
             var result = new JsonObject { ["type"] = "tool_result", ["tool_use_id"] = o.Call.Id, ["content"] = content };
             // The toolset API requires the result to echo the toolset the tool_use came from.
             if (o.Call.Raw["toolset_name"] is JsonNode toolset) result["toolset_name"] = toolset.DeepClone();
             if (o.IsError) result["is_error"] = true;
             results.Add(result);
+        }
+        if (loose is not null)
+        {
+            results.Add(TextBlock("Screenshot taken after the steps above:"));
+            results.Add(ImageBlock(loose));
         }
         _messages.Add(new JsonObject { ["role"] = "user", ["content"] = results });
     }

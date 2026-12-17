@@ -366,7 +366,7 @@ internal sealed class Agent
                     if (launching) await WaitForLaunchAsync(runBox, ct);
                     // Enter usually loads something new, so wait for the screen to start changing before
                     // judging it settled; otherwise the picture shows the moment just before the result.
-                    else if (pressesEnter) stillLoading = await WaitForLoadAsync(noStartMs: 1500, ct);
+                    else if (pressesEnter) stillLoading = await WaitForLoadAsync(noStartMs: 2500, ct);
                     else if (Risk.IsClick(action)) stillLoading = await WaitForLoadAsync(noStartMs: 700, ct);
                     else if (action != "screenshot") await SettleAsync(250, 1200, waitForChange: false, ct);
                     image = Capture();
@@ -774,9 +774,11 @@ internal sealed class Agent
         {
             var tracker = new LoadTracker(minMs: 300, noStartMs);
             // Traffic counts as "loading" only when it is well above what this PC was already receiving.
-            double busyAbove = Math.Max(40_000, _backgroundBytesPerSecond * 3);
+            // The background figure can be inflated by the previous page still finishing, so it is capped.
+            double busyAbove = Math.Max(40_000, Math.Min(_backgroundBytesPerSecond * 1.5, 400_000));
             byte[] previous = ScreenGrab.Fingerprint(_screen);
             long bytes = Net.BytesReceived(), at = 0;
+            double peak = 0;                        // fastest download seen during this wait
             string title = Safety.WindowTitle(Win32.GetForegroundWindow());
 
             while (clock.ElapsedMilliseconds < LimitMs)
@@ -789,8 +791,11 @@ internal sealed class Agent
                 previous = frame;
 
                 long bytesNow = Net.BytesReceived();
-                bool networkBusy = bytes >= 0 && bytesNow >= bytes && now > at &&
-                                   (bytesNow - bytes) * 1000.0 / (now - at) > busyAbove;
+                double rate = bytes >= 0 && bytesNow >= bytes && now > at ? (bytesNow - bytes) * 1000.0 / (now - at) : 0;
+                peak = Math.Max(peak, rate);
+                // "Busy" is judged against this connection's own speed: a trickle of adverts after a fast
+                // page is not loading, while the same trickle on a slow connection is the page itself.
+                bool networkBusy = rate > busyAbove && rate >= peak * 0.25;
                 bytes = bytesNow;
                 at = now;
 

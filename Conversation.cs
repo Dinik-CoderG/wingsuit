@@ -243,11 +243,12 @@ internal sealed class SettleTracker
 /// </summary>
 internal sealed class LoadTracker
 {
-    public const int QuietMs = 500;          // all signals must be quiet this long
+    public const int QuietMs = 500;          // a signal must be quiet this long to count as finished
     public const int MotionOnlyMs = 2500;    // the screen moving this long with no data arriving is a video or animation
+    public const int EitherMs = 3000;        // after this long, quiet data is enough even if the screen moves
     private readonly int _minMs, _noStartMs;
     private bool _started;
-    private long _lastBusy, _lastData;
+    private long _lastScreen, _lastData;
 
     /// <summary>True if it stopped waiting while the screen was still moving.</summary>
     public bool StillMoving { get; private set; }
@@ -263,16 +264,22 @@ internal sealed class LoadTracker
     /// <summary>Feed one check. Returns true once loading counts as finished.</summary>
     public bool Feed(bool screenChanged, bool networkBusy, bool titleChanged, long elapsedMs)
     {
+        if (screenChanged) _lastScreen = elapsedMs;
         if (networkBusy || titleChanged) _lastData = elapsedMs;
-        if (screenChanged || networkBusy || titleChanged)
-        {
-            _started = true;
-            _lastBusy = elapsedMs;
-            // Movement that goes on and on with nothing arriving is not loading; do not sit and watch it.
-            if (screenChanged && elapsedMs - _lastData >= MotionOnlyMs) { StillMoving = true; return true; }
-            return false;
-        }
+        if (screenChanged || networkBusy || titleChanged) _started = true;
         if (!_started) return elapsedMs >= _noStartMs;
-        return elapsedMs - _lastBusy >= QuietMs && elapsedMs >= _minMs;
+        if (elapsedMs < _minMs) return false;
+
+        bool screenQuiet = elapsedMs - _lastScreen >= QuietMs;
+        bool dataQuiet = elapsedMs - _lastData >= QuietMs;
+        if (screenQuiet && dataQuiet) return true;
+
+        // Movement that goes on with nothing arriving is a video or an animation, not loading.
+        if (!screenQuiet && elapsedMs - _lastData >= MotionOnlyMs) { StillMoving = true; return true; }
+
+        // Many sites never hold still: banners rotate, adverts animate. After three seconds, quiet data
+        // is enough. (The reverse is not: a still, blank screen with data arriving is a slow page.)
+        if (elapsedMs >= EitherMs && dataQuiet) { StillMoving = true; return true; }
+        return false;
     }
 }
