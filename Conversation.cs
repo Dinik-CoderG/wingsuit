@@ -119,7 +119,7 @@ internal sealed class SpeechGate
 {
     public const double StartSeconds = 0.1;        // this much continuous sound counts as the start of speech
     public const double MinSpeechSeconds = 0.35;   // less sound than this in total is a noise, not a command
-    public const double PauseSeconds = 1.0;        // a pause this long ends the command
+    public const double PauseSeconds = 1.2;        // a pause this long ends the command; shorter cuts people off mid-sentence
 
     private double _floor = 0.004;                 // running estimate of the room's background level
     private double _loudRun, _loudTotal, _quietRun;
@@ -169,6 +169,29 @@ internal static class NoiseText
         "", "you", "thank you", "thanks", "thank you very much", "thanks for watching", "thank you for watching",
         "bye", "bye bye", "okay", "ok", "so", "the", "uh", "um", "hmm", "yeah", "oh", "music", "applause",
     };
+
+    private static readonly HashSet<string> StopPhrases = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "stop listening", "stop hearing", "stop listening now", "stop listening please", "please stop listening",
+        "stop the listening", "listening off", "turn off listening", "stop the mic", "mic off",
+    };
+
+    private static string Words(string text)
+    {
+        string t = new string(text.Where(c => char.IsLetter(c) || c == ' ').ToArray()).Trim();
+        while (t.Contains("  ")) t = t.Replace("  ", " ");
+        return t;
+    }
+
+    /// <summary>True when the owner has asked, by voice, for hands-free listening to stop.</summary>
+    public static bool IsStopListening(string text)
+    {
+        string t = Words(text);
+        if (StopPhrases.Contains(t)) return true;
+        // Allow a filler word in front: "ugh, stop hearing", "okay stop listening".
+        int space = t.IndexOf(' ');
+        return space > 0 && space <= 5 && StopPhrases.Contains(t[(space + 1)..]);
+    }
 
     /// <summary>True when hands-free listening should ignore this text instead of acting on it.</summary>
     public static bool IsPhantom(string text)

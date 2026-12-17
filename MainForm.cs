@@ -870,6 +870,14 @@ internal sealed class MainForm : Form
         try
         {
             heard = await _voice.StopAndTranscribeAsync(_lang, CancellationToken.None);
+            if (heard is not null && _voiceMode == "open" && NoiseText.IsStopListening(heard))
+            {
+                AppendLog($"Heard: {heard}");
+                _transcribing = false;
+                StopListening();
+                SetState("idle");
+                return;
+            }
             if (heard is not null && _voiceMode == "open" && NoiseText.IsPhantom(heard))
             {
                 AppendLog($"   (ignored background sound, heard as \"{heard}\")");

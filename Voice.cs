@@ -269,7 +269,9 @@ internal sealed class Voice : IDisposable
     internal static string Clean(string text)
     {
         text = Regex.Replace(text, @"\[[^\]]*\]|\([^)]*\)", " ");
-        return Conversation.CollapseRepeats(Regex.Replace(text, @"\s+", " ").Trim());
+        text = Regex.Replace(text, @"\s+", " ").Trim();
+        text = Regex.Replace(text, @"^[\s,.;:!?\-]+", "");        // a stray comma or dash before the first word
+        return Conversation.CollapseRepeats(text);
     }
 
     public void Dispose()

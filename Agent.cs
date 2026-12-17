@@ -359,7 +359,7 @@ internal sealed class Agent
                     if (launching) await WaitForLaunchAsync(runBox, ct);
                     // Enter usually loads something new, so wait for the screen to start changing before
                     // judging it settled; otherwise the picture shows the moment just before the result.
-                    else if (pressesEnter) await SettleAsync(300, 1500, waitForChange: true, ct);
+                    else if (pressesEnter) await SettleAsync(400, 2500, waitForChange: true, ct, stillNeeded: 5);
                     else if (Risk.IsClick(action)) await SettleAsync(250, 700, waitForChange: true, ct);
                     else if (action != "screenshot") await SettleAsync(250, 1200, waitForChange: false, ct);
                     image = Capture();
@@ -698,13 +698,13 @@ internal sealed class Agent
     /// With waitForChange, it first waits for something to change (a window opening), up to maxMs.
     /// A screen that never stops moving (a video) simply uses the whole maxMs, as a fixed wait would.
     /// </summary>
-    private async Task SettleAsync(int minMs, int maxMs, bool waitForChange, CancellationToken ct)
+    private async Task SettleAsync(int minMs, int maxMs, bool waitForChange, CancellationToken ct, int stillNeeded = 2)
     {
         var clock = System.Diagnostics.Stopwatch.StartNew();
         if (maxMs <= 0) return;
         try
         {
-            var tracker = new SettleTracker(waitForChange, minMs);
+            var tracker = new SettleTracker(waitForChange, minMs, stillNeeded);
             byte[] first = ScreenGrab.Fingerprint(_screen), previous = first;
             while (clock.ElapsedMilliseconds < maxMs)
             {
