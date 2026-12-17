@@ -665,6 +665,34 @@ internal static class Machine
     }
 }
 
+/// <summary>How much data this PC has received, for noticing that a page is still loading.</summary>
+internal static class Net
+{
+    private static System.Net.NetworkInformation.NetworkInterface[]? _cards;
+    private static DateTime _listedAt;
+
+    /// <summary>Total bytes received on all active network connections, or -1 if that cannot be read.</summary>
+    public static long BytesReceived()
+    {
+        try
+        {
+            // Listing the connections is the slow part, so the list is reused for a few seconds.
+            if (_cards is null || (DateTime.UtcNow - _listedAt).TotalSeconds > 5)
+            {
+                _cards = System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces()
+                    .Where(n => n.OperationalStatus == System.Net.NetworkInformation.OperationalStatus.Up &&
+                                n.NetworkInterfaceType != System.Net.NetworkInformation.NetworkInterfaceType.Loopback)
+                    .ToArray();
+                _listedAt = DateTime.UtcNow;
+            }
+            long total = 0;
+            foreach (var card in _cards) total += card.GetIPStatistics().BytesReceived;
+            return total;
+        }
+        catch { _cards = null; return -1; }
+    }
+}
+
 internal static class LocalStore
 {
     public static readonly string Dir =

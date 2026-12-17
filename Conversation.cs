@@ -234,3 +234,45 @@ internal sealed class SettleTracker
         return ++_still >= _stillNeeded && elapsedMs >= _minMs;
     }
 }
+
+/// <summary>
+/// Decides when something that was started (a page load, an app opening a document) has finished,
+/// from three live signals instead of a fixed time: the screen changing, data arriving from the
+/// network, and the window title changing. It is done once all three have been quiet for a moment,
+/// so a fast connection is read quickly and a slow one is given the time it needs.
+/// </summary>
+internal sealed class LoadTracker
+{
+    public const int QuietMs = 500;          // all signals must be quiet this long
+    public const int MotionOnlyMs = 2500;    // the screen moving this long with no data arriving is a video or animation
+    private readonly int _minMs, _noStartMs;
+    private bool _started;
+    private long _lastBusy, _lastData;
+
+    /// <summary>True if it stopped waiting while the screen was still moving.</summary>
+    public bool StillMoving { get; private set; }
+
+    /// <param name="minMs">Never report "finished" earlier than this.</param>
+    /// <param name="noStartMs">If nothing at all happens for this long, there is nothing to wait for.</param>
+    public LoadTracker(int minMs, int noStartMs)
+    {
+        _minMs = minMs;
+        _noStartMs = noStartMs;
+    }
+
+    /// <summary>Feed one check. Returns true once loading counts as finished.</summary>
+    public bool Feed(bool screenChanged, bool networkBusy, bool titleChanged, long elapsedMs)
+    {
+        if (networkBusy || titleChanged) _lastData = elapsedMs;
+        if (screenChanged || networkBusy || titleChanged)
+        {
+            _started = true;
+            _lastBusy = elapsedMs;
+            // Movement that goes on and on with nothing arriving is not loading; do not sit and watch it.
+            if (screenChanged && elapsedMs - _lastData >= MotionOnlyMs) { StillMoving = true; return true; }
+            return false;
+        }
+        if (!_started) return elapsedMs >= _noStartMs;
+        return elapsedMs - _lastBusy >= QuietMs && elapsedMs >= _minMs;
+    }
+}

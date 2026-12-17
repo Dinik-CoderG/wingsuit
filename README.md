@@ -62,7 +62,7 @@ Most of the time in each step is the AI model thinking. Three things help:
 
 - **Pick a faster model**, such as Claude Haiku, for simple commands.
 - **Screenshot size** in Settings: *Smaller (faster)* sends a lighter image. Small on-screen text gets harder for the model to read, so switch back if it starts missing things.
-- Wingsuit already looks at the screen the moment it stops changing, with no fixed pauses. The Activity log shows the time for each step and for the whole command.
+- Wingsuit has no fixed pauses. After each action it watches the screen, incoming network data and the window title, and looks as soon as all three go quiet. A fast connection is read quickly; a slow one gets the time it needs, up to 6 seconds. The Activity log shows the time for each step and for the whole command.
 
 ## Approval modes
 

@@ -104,6 +104,7 @@ internal sealed class Agent
     /// <summary>What the model said in its final turn; empty if it ended without a message.</summary>
     public string FinalText { get; private set; } = "";
     private int _idleTurns;
+    private double _backgroundBytesPerSecond;    // network traffic unrelated to the task, measured while the model thinks
     private double _actionSeconds = -1;          // time spent acting since the model's last reply, for the log
     private long _inTokens, _outTokens, _cacheRead;
 
@@ -138,8 +139,13 @@ internal sealed class Agent
 
             if (_actionSeconds >= 0) Log($"   (acting took {_actionSeconds:0.0}s, including any wait for your approval)");
             var started = DateTime.UtcNow;
+            long bytesBefore = Net.BytesReceived();
             var turn = await Backend.SendAsync(Log, ct);
             double secs = (DateTime.UtcNow - started).TotalSeconds;
+            // While waiting for the model, almost nothing is downloaded by us, so what did arrive is this
+            // PC's background traffic (a video playing, a download). Page loads are judged against it.
+            long bytesAfter = Net.BytesReceived();
+            if (bytesBefore >= 0 && bytesAfter >= bytesBefore && secs > 0.2) _backgroundBytesPerSecond = (bytesAfter - bytesBefore) / secs;
             _actionSeconds = -1;
 
             LastStepInputTokens = turn.InputTokens + turn.CachedTokens;
@@ -349,6 +355,7 @@ internal sealed class Agent
                                     (action == "type" && SplitTrailingEnters((string?)input["text"] ?? "").Enters > 0);
                 bool launching = pressesEnter && Safety.ForegroundIsRunDialog(_beforeRunKey);
                 IntPtr runBox = launching ? Win32.GetForegroundWindow() : IntPtr.Zero;
+                bool stillLoading = false;
                 (text, image) = await ExecuteAsync(action, input, ct);
                 if (launching) _lookFirst = "an app was just launched and may still be opening";
                 _lastAgentCursor = InputSender.CursorPos();
@@ -359,11 +366,14 @@ internal sealed class Agent
                     if (launching) await WaitForLaunchAsync(runBox, ct);
                     // Enter usually loads something new, so wait for the screen to start changing before
                     // judging it settled; otherwise the picture shows the moment just before the result.
-                    else if (pressesEnter) await SettleAsync(400, 2500, waitForChange: true, ct, stillNeeded: 5);
-                    else if (Risk.IsClick(action)) await SettleAsync(250, 700, waitForChange: true, ct);
+                    else if (pressesEnter) stillLoading = await WaitForLoadAsync(noStartMs: 1500, ct);
+                    else if (Risk.IsClick(action)) stillLoading = await WaitForLoadAsync(noStartMs: 700, ct);
                     else if (action != "screenshot") await SettleAsync(250, 1200, waitForChange: false, ct);
                     image = Capture();
                 }
+                if (image is not null && stillLoading)
+                    text += " Note: the screen was still changing or loading when this screenshot was taken. " +
+                            "If what you need is not visible yet, use `wait`; it returns as soon as the screen settles.";
                 if (image is not null && _screenNote is not null)
                 {
                     text += " " + _screenNote;
@@ -747,6 +757,64 @@ internal sealed class Agent
         catch (OperationCanceledException) { throw; }
         catch (Exception) { /* the screen could not be read; the settle below falls back to a plain wait */ }
         await SettleAsync(300, 1500, waitForChange: false, ct);
+    }
+
+    /// <summary>
+    /// After Enter or a click: waits for whatever that started (a page load, a dialog, a search) to
+    /// finish, however long this app and this connection take. It watches the screen, the data arriving
+    /// from the network and the window title, and returns once all three have been quiet for half a
+    /// second. If nothing happens at all, it returns after noStartMs. Returns true if things were still
+    /// moving when the time limit was reached (a video playing, a very slow page).
+    /// </summary>
+    private async Task<bool> WaitForLoadAsync(int noStartMs, CancellationToken ct)
+    {
+        const int LimitMs = 6000;
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        try
+        {
+            var tracker = new LoadTracker(minMs: 300, noStartMs);
+            // Traffic counts as "loading" only when it is well above what this PC was already receiving.
+            double busyAbove = Math.Max(40_000, _backgroundBytesPerSecond * 3);
+            byte[] previous = ScreenGrab.Fingerprint(_screen);
+            long bytes = Net.BytesReceived(), at = 0;
+            string title = Safety.WindowTitle(Win32.GetForegroundWindow());
+
+            while (clock.ElapsedMilliseconds < LimitMs)
+            {
+                await Task.Delay(SettlePollMs, ct);
+                long now = clock.ElapsedMilliseconds;
+
+                byte[] frame = ScreenGrab.Fingerprint(_screen);
+                bool screenChanged = ScreenGrab.Difference(previous, frame) > SettleTracker.Threshold;
+                previous = frame;
+
+                long bytesNow = Net.BytesReceived();
+                bool networkBusy = bytes >= 0 && bytesNow >= bytes && now > at &&
+                                   (bytesNow - bytes) * 1000.0 / (now - at) > busyAbove;
+                bytes = bytesNow;
+                at = now;
+
+                string titleNow = Safety.WindowTitle(Win32.GetForegroundWindow());
+                bool titleChanged = titleNow != title;
+                title = titleNow;
+
+                if (tracker.Feed(screenChanged, networkBusy, titleChanged, now))
+                {
+                    if (now >= 1000) Log($"   (waited {now / 1000.0:0.0}s for the screen to finish loading)");
+                    return tracker.StillMoving;
+                }
+            }
+            Log($"   (still loading or moving after {LimitMs / 1000}s; looking anyway)");
+            return true;
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception)
+        {
+            // The screen could not be read: fall back to a plain wait.
+            int rest = Math.Max(SettleMs, noStartMs / 2) - (int)clock.ElapsedMilliseconds;
+            if (rest > 0) await Task.Delay(rest, ct);
+            return false;
+        }
     }
 
     /// <summary>Maps the model's screenshot coordinates back to real screen pixels.</summary>
