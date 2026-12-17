@@ -47,9 +47,34 @@ internal sealed class Agent
           Do all three in one turn with no `wait` between them: the Run box is ready when the key press returns.
           Fall back to Start menu search only if the Run dialog reports that it cannot find the program.
         - Work fast. Do several obvious steps in one turn whenever you can.
-        - Prefer the keyboard to the mouse wherever a shortcut exists: Ctrl+L for a browser's address bar,
-          Ctrl+T for a new tab, Ctrl+S to save, Alt+Tab to switch windows, Tab and Enter in dialogs.
-          A shortcut needs no aiming and no extra look at the screen.
+        - Prefer the keyboard to the mouse wherever a shortcut exists. A shortcut needs no aiming and no
+          extra look at the screen, and several can go in one turn. Reference (key names as you should send them):
+          WINDOWS: super+r Run box | super+e File Explorer | super+d show desktop | super+i Settings |
+            super+s or super search | super+x power-user menu | super+v clipboard history | super+period emoji |
+            super+a quick settings | super+n notifications | super+l lock (never use) | super+shift+s screenshot tool |
+            ctrl+shift+Escape Task Manager | super+1..9 open the Nth taskbar app.
+          WINDOWS AND APPS: alt+Tab switch app | alt+F4 close window | super+Up maximise | super+Down restore or
+            minimise | super+Left / super+Right snap to a half | super+shift+Left move to the other monitor |
+            ctrl+w close tab or document | ctrl+n new window or document | ctrl+o open | ctrl+s save |
+            ctrl+shift+s save as | ctrl+p print | F11 full screen | alt+space window menu | F10 or alt menu bar.
+          BROWSER (Chrome, Edge, Firefox): ctrl+l address bar | ctrl+t new tab | ctrl+shift+t reopen closed tab |
+            ctrl+w close tab | ctrl+Tab next tab | ctrl+shift+Tab previous tab | ctrl+1..8 go to tab N | ctrl+9 last tab |
+            alt+Left back | alt+Right forward | F5 or ctrl+r reload | ctrl+f find in page | ctrl+plus / ctrl+minus zoom |
+            ctrl+0 reset zoom | ctrl+h history | ctrl+j downloads | ctrl+d bookmark | ctrl+shift+n private window |
+            space / shift+space page down / up | Home / End top / bottom. To open a site, press ctrl+l (or ctrl+t),
+            type the address and Enter in one go; for a search on a known site, type its results address directly.
+          TEXT: ctrl+a select all | ctrl+c copy | ctrl+x cut | ctrl+v paste | ctrl+z undo | ctrl+y redo |
+            ctrl+f find | ctrl+h replace | ctrl+Left / ctrl+Right move by word | Home / End line start / end |
+            ctrl+Home / ctrl+End document start / end | add shift to any of these to select | ctrl+BackSpace delete
+            the previous word | ctrl+b bold | ctrl+i italic | ctrl+u underline.
+          DIALOGS AND FORMS: Tab next field | shift+Tab previous field | Return default button | Escape cancel |
+            space tick a box or press the focused button | alt+<underlined letter> that button | Up / Down in lists
+            and menus | F4 or alt+Down open a drop-down.
+          FILE EXPLORER: alt+d or ctrl+l address bar | ctrl+shift+n new folder | F2 rename | Delete to Recycle Bin |
+            alt+Up parent folder | alt+Left back | ctrl+e or F3 search | ctrl+shift+c copy path | alt+Return properties.
+          OFFICE: ctrl+n new | F12 save as | ctrl+Return send in Outlook | F5 slide show in PowerPoint |
+            ctrl+Home cell A1, F2 edit cell, ctrl+arrow jump to edge of data in Excel.
+          If a shortcut does nothing visible, fall back to the mouse instead of repeating it.
         - A fresh screenshot arrives automatically after your actions, taken as soon as the screen has stopped
           changing. Do NOT end a turn with `wait` or `screenshot`. Use `wait` only between two actions when
           something must appear first (it returns as soon as the screen has changed and settled), or for a
@@ -105,6 +130,8 @@ internal sealed class Agent
     public string FinalText { get; private set; } = "";
     private int _idleTurns;
     private double _backgroundBytesPerSecond;    // network traffic unrelated to the task, measured while the model thinks
+    private bool _settledAlready;                // the last acting step was already waited out; a `wait` after it is redundant
+    private bool _loadingNoteDue;                // the screen was still moving when the waiting stopped; tell the model once
     private double _actionSeconds = -1;          // time spent acting since the model's last reply, for the log
     private long _inTokens, _outTokens, _cacheRead;
 
@@ -190,6 +217,7 @@ internal sealed class Agent
             _lookFirst = null;
             string? pause = null;
             var acting = DateTime.UtcNow;
+            _settledAlready = false;
             var results = new List<ToolOutcome>();
             for (int i = 0; i < toolUses.Count; i++)
             {
@@ -202,7 +230,9 @@ internal sealed class Agent
                 try
                 {
                     var outcome = await RunToolAsync(toolUses[i], plan[i].Action, plan[i].Input, risks[i],
-                        groupDecision, groupAsked, isLast: i == toolUses.Count - 1, ct);
+                        groupDecision, groupAsked, isLast: i == toolUses.Count - 1,
+                        // The last step that does something: only waiting or looking follows it in this turn.
+                        lastActing: plan.Skip(i + 1).All(p => p.Action is "wait" or "screenshot"), ct);
                     results.Add(outcome);
                     pause = StuckReason(plan[i].Action, plan[i].Input, outcome);
                 }
@@ -266,7 +296,7 @@ internal sealed class Agent
     // Running one action
     // -----------------------------------------------------------------------
     private async Task<ToolOutcome> RunToolAsync(ToolCall toolUse, string action, JsonObject input, StepRisk risk,
-        bool? groupDecision, bool groupAsked, bool isLast, CancellationToken ct)
+        bool? groupDecision, bool groupAsked, bool isLast, bool lastActing, CancellationToken ct)
     {
         string text;
         Shot? image = null;
@@ -360,17 +390,28 @@ internal sealed class Agent
                 if (launching) _lookFirst = "an app was just launched and may still be opening";
                 _lastAgentCursor = InputSender.CursorPos();
                 Log($"   {(ranUnasked ? "auto" : "did")}: {Describe(action, input)}");
+                // The waiting is done here, by watching the PC, whether or not the model also asks to wait.
+                bool waited = false;
+                if (action is not ("wait" or "screenshot")) _settledAlready = false;
+                if (launching)
+                {
+                    // After launching an app, wait for its window to show up before anything else.
+                    await WaitForLaunchAsync(runBox, ct);
+                    waited = _settledAlready = true;
+                }
+                else if (lastActing && image is null && (pressesEnter || Risk.IsClick(action)))
+                {
+                    // Enter or a click usually loads something new; wait for it to finish, however long
+                    // this app and this connection take.
+                    _loadingNoteDue = await WaitForLoadAsync(noStartMs: pressesEnter ? 2500 : 700, ct);
+                    waited = _settledAlready = true;
+                }
                 if (image is null && isLast)
                 {
-                    // After launching an app, wait for its window to show up before looking.
-                    if (launching) await WaitForLaunchAsync(runBox, ct);
-                    // Enter usually loads something new, so wait for the screen to start changing before
-                    // judging it settled; otherwise the picture shows the moment just before the result.
-                    else if (pressesEnter) stillLoading = await WaitForLoadAsync(noStartMs: 2500, ct);
-                    else if (Risk.IsClick(action)) stillLoading = await WaitForLoadAsync(noStartMs: 700, ct);
-                    else if (action != "screenshot") await SettleAsync(250, 1200, waitForChange: false, ct);
+                    if (!waited && action is not ("screenshot" or "wait")) await SettleAsync(250, 1200, waitForChange: false, ct);
                     image = Capture();
                 }
+                if (image is not null && _loadingNoteDue) { stillLoading = true; _loadingNoteDue = false; }
                 if (image is not null && stillLoading)
                     text += " Note: the screen was still changing or loading when this screenshot was taken. " +
                             "If what you need is not visible yet, use `wait`; it returns as soon as the screen settles.";
@@ -403,7 +444,7 @@ internal sealed class Agent
     {
         Log($"   skipped: {Describe(action, input)} ({_lookFirst})");
         Shot? after = null;
-        if (isLast) { await SettleAsync(300, 1500, waitForChange: true, ct); after = Capture(); }
+        if (isLast) { if (!_settledAlready) await SettleAsync(300, 1500, waitForChange: true, ct); after = Capture(); }
         return new ToolOutcome(toolUse,
             $"SKIPPED, nothing was done: {_lookFirst}. Look at the new screenshot. If the right window is in front, " +
             "send this action again; if not, bring the right window forward first.", after, true);
@@ -517,9 +558,16 @@ internal sealed class Agent
             }
 
             case "wait":
-                // Returns early once the screen has changed and settled; otherwise waits the full time asked for.
-                await SettleAsync(500, (int)(Math.Clamp(Num(input["duration"], 1), 0, 30) * 1000), waitForChange: true, ct);
+            {
+                // The step before this one was already waited out by watching the screen and the network.
+                if (_settledAlready && !_loadingNoteDue) return ("The screen had already settled.", null);
+                int ms = (int)(Math.Clamp(Num(input["duration"], 1), 0, 30) * 1000);
+                // A short wait ends as soon as loading finishes; a long one (an install) runs its course
+                // unless the screen changes and settles first.
+                if (ms <= 6000) _loadingNoteDue = await WaitForLoadAsync(noStartMs: Math.Max(500, ms), ct);
+                else await SettleAsync(500, ms, waitForChange: true, ct);
                 return ("Waited.", null);
+            }
 
             case "zoom":
             {

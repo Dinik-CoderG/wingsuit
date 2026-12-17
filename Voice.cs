@@ -273,7 +273,7 @@ internal sealed class Voice : IDisposable
         text = Regex.Replace(text, @"^[\s,.;:!?\-]+", "");        // a stray comma or dash before the first word
         if (text.Length > 1 && text[0] == '"' && text[^1] == '"' && text.IndexOf('"', 1) == text.Length - 1)
             text = text[1..^1].Trim();                              // the whole command wrapped in quotation marks
-        return Conversation.CollapseRepeats(text);
+        return Conversation.CollapseDoubled(Conversation.CollapseRepeats(text));
     }
 
     public void Dispose()

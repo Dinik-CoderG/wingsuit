@@ -75,6 +75,21 @@ internal static class Conversation
     /// Speech recognition sometimes gets stuck and repeats a phrase dozens of times.
     /// If the text ends in the same phrase repeated four or more times, keep it once.
     /// </summary>
+    /// <summary>
+    /// A speech model sometimes says the whole command twice ("Open a new tab. Open a new tab.").
+    /// If the second half repeats the first, keep one copy.
+    /// </summary>
+    internal static string CollapseDoubled(string text)
+    {
+        var words = text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (words.Length < 6 || words.Length % 2 != 0) return text;
+        int half = words.Length / 2;
+        static string Norm(string w) => new string(w.Where(char.IsLetterOrDigit).ToArray()).ToLowerInvariant();
+        for (int i = 0; i < half; i++)
+            if (Norm(words[i]) != Norm(words[half + i])) return text;
+        return string.Join(' ', words.Take(half));
+    }
+
     internal static string CollapseRepeats(string text)
     {
         var words = text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
