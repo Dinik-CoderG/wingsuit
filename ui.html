@@ -161,7 +161,8 @@
         <option value="0">Smart</option><option value="1">Ask every step</option><option value="2">Full control</option></select></div>
       <div><label for="sLang">Voice language</label><select id="sLang"></select></div>
       <div><label for="sVoiceMode">Voice control</label><select id="sVoiceMode">
-        <option value="hold">Hold Right Ctrl</option><option value="toggle">Tap to start and stop</option><option value="open">Keep listening</option></select></div>
+        <option value="hold">Hold the key to speak</option><option value="open">Keep listening</option></select></div>
+      <div><label for="sTalkKey">Speaking key</label><select id="sTalkKey"></select></div>
       <div><label for="sVoiceQ">Voice accuracy</label><select id="sVoiceQ">
         <option value="0">Faster</option><option value="1">More accurate</option></select></div>
       <div><label for="sWords">Words to recognise</label><input class="field" id="sWords" spellcheck="false" placeholder="e.g. Priya, Tally, Zerodha"></div>
@@ -184,17 +185,18 @@ const send = (type, data) => host && host.postMessage(Object.assign({ type }, da
 const app = $("app");
 let providers = [], logLines = [];
 
-const idleTitle = 'Hold <kbd>Right Ctrl</kbd> and speak';
+let talkKey = "Right Ctrl";
 function setState(s) {
   const busy = s.state === "working" || s.state === "transcribing";
   app.className = s.state + (busy ? " busy" : "");
   app.classList.toggle("armed", s.state === "idle" && !!s.openOn);
   if (s.state === "idle") {
     const mode = s.voiceMode || "hold";
-    $("title").innerHTML = mode === "open" ? (s.openOn ? "Listening. Just speak" : 'Tap <kbd>Right Ctrl</kbd> to start listening')
-      : mode === "toggle" ? 'Tap <kbd>Right Ctrl</kbd> and speak' : idleTitle;
-    $("sub").textContent = mode === "open" ? (s.openOn ? "Tap Right Ctrl to stop listening" : "It keeps listening until you tap again")
-      : mode === "toggle" ? (s.continuing ? "to reply or give the next step. Tap again to send" : "Tap again when you have finished")
+    if (s.key) talkKey = s.key;
+    const kbd = "<kbd>" + talkKey + "</kbd>";
+    $("title").innerHTML = mode === "open" ? (s.openOn ? "Listening. Just speak" : "Tap " + kbd + " to start listening")
+      : "Hold " + kbd + " and speak";
+    $("sub").textContent = mode === "open" ? (s.openOn ? "Tap " + talkKey + " to stop listening" : "It keeps listening until you tap again")
       : (s.continuing ? "to reply or give the next step" : "Release when you have finished");
     $("reply").hidden = !s.reply;
     $("said").textContent = s.reply || "";
@@ -271,6 +273,9 @@ function init(d) {
   for (const [code, name] of LANGS) option($("sLang"), code, name);
   if (!LANGS.some(l => l[0] === d.lang)) option($("sLang"), d.lang, d.lang);
   $("sProvider").value = d.provider; $("sMode").value = d.mode; $("sLang").value = d.lang; $("sAuto").checked = d.autoStart; $("sVoiceMode").value = d.voiceMode || "hold";
+  $("sTalkKey").innerHTML = "";
+  (d.talkKeys || [{ id: "rctrl", name: "Right Ctrl" }]).forEach(k => { const o = document.createElement("option"); o.value = k.id; o.textContent = k.name; $("sTalkKey").appendChild(o); });
+  $("sTalkKey").value = d.talkKey || "rctrl";
   $("sVoiceQ").value = d.voiceAccurate ? "1" : "0"; $("sWords").value = d.voiceWords || "";
   fillModels(d.models, d.model, d.modelNote);
   keyInfo(d.key);
@@ -328,6 +333,7 @@ $("sMode").onchange = e => send("setMode", { index: +e.target.value });
 $("sLang").onchange = e => send("setLang", { text: e.target.value });
 $("sAuto").onchange = e => send("setAutoStart", { on: e.target.checked });
 $("sVoiceMode").onchange = e => send("setVoiceMode", { text: e.target.value });
+$("sTalkKey").onchange = e => send("setTalkKey", { text: e.target.value });
 $("sVoiceQ").onchange = e => send("setVoiceAccurate", { on: e.target.value === "1" });
 $("sWords").onchange = e => send("setVoiceWords", { text: e.target.value });
 const saveKey = () => { const k = $("kInput").value.trim(); if (k) send("saveKey", { key: k }); };

@@ -15,8 +15,27 @@ internal sealed class MainForm : Form
 {
     private const int HotkeyId = 1, ApproveHotkeyId = 2, DenyHotkeyId = 3;
     private const int PanelWidth = 400;          // in 96-dpi units, the width ui.html is designed for
-    private const int RightCtrl = 0xA3;          // VK_RCONTROL
-    private const int TalkHoldMs = 250;          // how long Right Ctrl must be held alone before recording starts
+    private const int TalkHoldMs = 250;          // how long the speaking key must be held alone before recording starts
+
+    /// <summary>
+    /// Keys offered for speaking. Wingsuit only watches the key, it does not intercept it, so the
+    /// key still does its normal job in the app in front. That is why the list favours keys that do
+    /// nothing when pressed alone. "Family" is the left/right-neutral code Windows also reports.
+    /// </summary>
+    private static readonly (string Id, string Name, int Vk, int Family)[] TalkKeys =
+    [
+        ("rctrl", "Right Ctrl", 0xA3, 0x11),
+        ("rshift", "Right Shift", 0xA1, 0x10),
+        ("ralt", "Right Alt", 0xA5, 0x12),
+        ("f8", "F8", 0x77, 0),
+        ("f9", "F9", 0x78, 0),
+        ("insert", "Insert", 0x2D, 0),
+        ("pause", "Pause", 0x13, 0),
+        ("scroll", "Scroll Lock", 0x91, 0),
+    ];
+    private int _talkKeyIndex;
+    private int TalkVk => TalkKeys[_talkKeyIndex].Vk;
+    private string TalkKeyName => TalkKeys[_talkKeyIndex].Name;
     private const string VoiceNote =
         "\n\n(Note: this task was dictated by voice and transcribed automatically, so some words may be wrong. " +
         "If the intent is unclear, stop and ask what was meant instead of guessing. " +
@@ -32,10 +51,10 @@ internal sealed class MainForm : Form
     private string _model = "", _lang = "en";
     private string[] _liveModels = [];           // models reported by a local server (Ollama, LM Studio)
     private bool _autoStart = true, _voiceAccurate;
-    private string _voiceMode = "hold";          // hold = hold Right Ctrl; toggle = tap to start and stop; open = keep listening
+    private string _voiceMode = "hold";          // hold = hold the speaking key; open = keep listening
     private bool _openOn;                        // "keep listening" is currently switched on
     private bool _openHold;                      // heard text is waiting in the box for Enter; do not listen over it
-    private const int TapMs = 700;               // Right Ctrl pressed and released alone within this long is a tap
+    private const int TapMs = 700;               // the speaking key pressed and released alone within this long is a tap
     private string _voiceWords = "";
     private Provider CurrentProvider => Provider.All[_providerIndex];
 
@@ -82,7 +101,8 @@ internal sealed class MainForm : Form
         _lang = (string?)_settings["speechLanguage"] is { Length: > 0 } l ? l : "en";
         _autoStart = (bool?)_settings["autoStart"] ?? true;
         _voiceAccurate = (bool?)_settings["voiceAccurate"] ?? false;
-        _voiceMode = (string?)_settings["voiceMode"] is "toggle" or "open" ? (string)_settings["voiceMode"]! : "hold";
+        _voiceMode = (string?)_settings["voiceMode"] == "open" ? "open" : "hold";
+        _talkKeyIndex = Math.Max(0, Array.FindIndex(TalkKeys, k => k.Id == (string?)_settings["talkKey"]));
         _voiceWords = (string?)_settings["voiceWords"] ?? "";
 
         _voice = new Voice(AppendLog) { Accurate = _voiceAccurate, Words = _voiceWords };
@@ -215,14 +235,14 @@ internal sealed class MainForm : Form
                 m["continuing"] = SessionUsable();
                 m["voiceMode"] = _voiceMode;
                 m["openOn"] = _openOn;
+                m["key"] = TalkKeyName;
                 break;
             case "listening":
                 m["title"] = "Listening...";
                 m["sub"] = _voiceMode switch
                 {
                     "open" => "Pause when you have finished",
-                    "toggle" => _talkFromHotkey ? "Tap Right Ctrl again to send" : "Click again to send",
-                    _ => _talkFromHotkey ? "Release Right Ctrl to send" : "Release to send",
+                    _ => _talkFromHotkey ? $"Release {TalkKeyName} to send" : "Release to send",
                 };
                 break;
             case "transcribing":
@@ -308,7 +328,8 @@ internal sealed class MainForm : Form
                     ["provider"] = _providerIndex, ["models"] = ModelList(), ["model"] = _model, ["key"] = KeyInfo(),
                     ["modelNote"] = "Type a name",
                     ["stopKey"] = _stopKey, ["yesKey"] = _yesKey, ["noKey"] = _noKey,
-                    ["mode"] = _modeIndex, ["lang"] = _lang, ["autoStart"] = _autoStart, ["voiceMode"] = _voiceMode,
+                    ["mode"] = _modeIndex, ["lang"] = _lang, ["autoStart"] = _autoStart, ["voiceMode"] = _voiceMode, ["talkKey"] = TalkKeys[_talkKeyIndex].Id,
+                    ["talkKeys"] = new JsonArray(TalkKeys.Select(k => (JsonNode)new JsonObject { ["id"] = k.Id, ["name"] = k.Name }).ToArray()),
                     ["voiceAccurate"] = _voiceAccurate, ["voiceWords"] = _voiceWords,
                     ["openSettings"] = _settings["provider"] is null || MissingKeyOrServer(),
                 });
@@ -330,21 +351,31 @@ internal sealed class MainForm : Form
 
             case "talkDown":
                 if (_voiceMode == "hold") BeginTalk(fromHotkey: false);
-                else await ToggleTalkAsync(fromHotkey: false);
+                else ToggleListening();
                 break;
             case "talkUp": if (_voiceMode == "hold" && !_talkFromHotkey) await EndTalkAsync(); break;
             case "setVoiceMode":
                 StopListening();
                 if (_voice.IsRecording && !_transcribing) { _voice.Cancel(); SetState("idle"); }
-                _voiceMode = (string?)msg!["text"] is "toggle" or "open" ? (string)msg["text"]! : "hold";
+                _voiceMode = (string?)msg!["text"] == "open" ? "open" : "hold";
                 SaveChoices();
                 PushState();
                 if (_voiceMode == "open")
                     MessageBox.Show(this,
-                        "With Keep listening, tap Right Ctrl once and Wingsuit listens for commands until you tap it again. " +
+                        $"With Keep listening, tap {TalkKeyName} once and Wingsuit listens for commands until you tap it again. " +
                         "Anything the microphone hears clearly can become a command, including other people, a video or a call.\n\n" +
-                        "Use it in a quiet room, and tap Right Ctrl to stop listening when you are done. Audio is still processed only on this PC.",
+                        $"Use it in a quiet room, and tap {TalkKeyName} to stop listening when you are done. Audio is still processed only on this PC.",
                         "Keep listening", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                break;
+            case "setTalkKey":
+                StopListening();
+                if (_voice.IsRecording && !_transcribing) { _voice.Cancel(); SetState("idle"); }
+                _talkKeyIndex = Math.Max(0, Array.FindIndex(TalkKeys, k => k.Id == (string?)msg!["text"]));
+                _ctrlCandidate = false;
+                _ctrlWasDown = (Win32.GetAsyncKeyState(TalkVk) & 0x8000) != 0;
+                SaveChoices();
+                AppendLog($"Speaking key set to {TalkKeyName}.");
+                PushState();
                 break;
             case "start":
                 _task = ((string?)msg!["task"] ?? "").Trim();
@@ -449,6 +480,7 @@ internal sealed class MainForm : Form
         _settings["autoStart"] = _autoStart;
         _settings["voiceAccurate"] = _voiceAccurate;
         _settings["voiceMode"] = _voiceMode;
+        _settings["talkKey"] = TalkKeys[_talkKeyIndex].Id;
         _settings["voiceWords"] = _voiceWords;
         LocalStore.SaveSettings(_settings);
     }
@@ -641,14 +673,13 @@ internal sealed class MainForm : Form
     }
 
     // -----------------------------------------------------------------------
-    // Voice: hold Right Ctrl (or the round button), speak, release. Settings also offers
-    // "tap to start and stop" and "keep listening"; see PollTapModesAsync.
+    // Voice: hold the speaking key (or the round button), speak, release. Settings also offers
+    // "keep listening" (see PollOpenModeAsync) and a choice of speaking key.
     // -----------------------------------------------------------------------
     private string VoiceHowTo() => _voiceMode switch
     {
-        "toggle" => "tap Right Ctrl, speak, tap again",
-        "open" => "tap Right Ctrl to start listening, tap again to stop",
-        _ => "hold Right Ctrl, speak, release",
+        "open" => $"tap {TalkKeyName} to start listening, tap again to stop",
+        _ => $"hold {TalkKeyName}, speak, release",
     };
 
     /// <summary>Switches "keep listening" off and drops anything being recorded for it.</summary>
@@ -662,27 +693,21 @@ internal sealed class MainForm : Form
         if (_state == "listening") SetState("idle"); else PushState();
     }
 
-    /// <summary>A tap of Right Ctrl, or a click on the round button, in the two tap modes.</summary>
-    private async Task ToggleTalkAsync(bool fromHotkey)
+    /// <summary>A tap of the speaking key, or a click on the round button, in "keep listening".</summary>
+    private void ToggleListening()
     {
-        if (_voiceMode == "open")
-        {
-            if (_openOn) { StopListening(); return; }
-            _openOn = true;
-            _openHold = false;
-            AppendLog("Listening. Speak a command; tap Right Ctrl to stop listening.");
-            PushState();
-            return;
-        }
-        if (_voice.IsRecording) await EndTalkAsync();
-        else BeginTalk(fromHotkey);
+        if (_openOn) { StopListening(); return; }
+        _openOn = true;
+        _openHold = false;
+        AppendLog($"Listening. Speak a command; tap {TalkKeyName} to stop listening.");
+        PushState();
     }
 
     /// <summary>
-    /// The two tap modes. A tap is Right Ctrl pressed and released on its own within 700 ms;
-    /// Right Ctrl held with another key is an ordinary shortcut and is ignored.
+    /// "Keep listening". A tap is the speaking key pressed and released on its own within 700 ms;
+    /// the key held with another key is an ordinary shortcut and is ignored.
     /// </summary>
-    private async Task PollTapModesAsync(bool down)
+    private async Task PollOpenModeAsync(bool down)
     {
         bool wasDown = _ctrlWasDown;
         _ctrlWasDown = down;
@@ -696,10 +721,10 @@ internal sealed class MainForm : Form
         {
             bool tap = _ctrlCandidate && (DateTime.UtcNow - _ctrlDownAt).TotalMilliseconds <= TapMs;
             _ctrlCandidate = false;
-            if (tap) { await ToggleTalkAsync(fromHotkey: true); return; }
+            if (tap) { ToggleListening(); return; }
         }
 
-        if (_voiceMode != "open" || !_openOn || _transcribing) return;
+        if (!_openOn || _transcribing) return;
         if (_voice.IsRecording)
         {
             if (_voice.HeardPause) await EndTalkAsync();
@@ -721,7 +746,7 @@ internal sealed class MainForm : Form
         if (_voice.IsRecording || _transcribing) return;
         if (_running)
         {
-            // Stay quiet for the key: Right Ctrl may be pressed for other reasons while a task runs.
+            // Stay quiet for the key: it may be pressed for other reasons while a task runs.
             if (!fromHotkey) AppendLog("A task is running. Stop it before giving a new voice command.");
             return;
         }
@@ -735,13 +760,13 @@ internal sealed class MainForm : Form
     }
 
     /// <summary>
-    /// Runs every 30 ms. Right Ctrl held on its own for a quarter of a second starts recording;
+    /// Runs every 30 ms. The speaking key (Right Ctrl unless changed in Settings) held on its own for a quarter of a second starts recording;
     /// releasing it stops. If any other key or mouse button is pressed first (Ctrl+C, Ctrl+click),
     /// it is an ordinary shortcut and is ignored. This only reads key state; nothing is intercepted.
     /// </summary>
     private async Task PollTalkKeyAsync()
     {
-        bool down = (Win32.GetAsyncKeyState(RightCtrl) & 0x8000) != 0;
+        bool down = (Win32.GetAsyncKeyState(TalkVk) & 0x8000) != 0;
 
         // One command holds 30 seconds of speech; finish by itself rather than silently dropping the rest.
         if (_voice.IsRecording && !_transcribing && _voice.ReachedLimit)
@@ -753,17 +778,17 @@ internal sealed class MainForm : Form
 
         if (_voiceMode != "hold")
         {
-            await PollTapModesAsync(down);
+            await PollOpenModeAsync(down);
             return;
         }
 
-        // Right Ctrl plus another key is a shortcut that was held a little long, not speech.
+        // The speaking key plus another key is a shortcut that was held a little long, not speech.
         if (down && _talkFromHotkey && _voice.IsRecording && !_transcribing && OtherKeyDown(includeMouse: false))
         {
             _voice.Cancel();
             _ctrlCandidate = false;
             _ctrlWasDown = true;
-            AppendLog("   (recording cancelled: another key was pressed with Right Ctrl)");
+            AppendLog($"   (recording cancelled: another key was pressed with {TalkKeyName})");
             SetState("idle");
             return;
         }
@@ -795,12 +820,15 @@ internal sealed class MainForm : Form
         _ctrlWasDown = down;
     }
 
-    /// <summary>True if any key or mouse button other than Ctrl is currently held.</summary>
-    private static bool OtherKeyDown(bool includeMouse = true)
+    /// <summary>True if any key or mouse button other than the speaking key is currently held.</summary>
+    private bool OtherKeyDown(bool includeMouse = true)
     {
+        var key = TalkKeys[_talkKeyIndex];
         for (int vk = includeMouse ? 0x01 : 0x08; vk <= 0xFE; vk++)
         {
-            if (vk is 0x11 or 0xA2 or 0xA3) continue;      // Ctrl, Left Ctrl, Right Ctrl
+            if (vk == key.Vk || (key.Family != 0 && vk == key.Family)) continue;   // the speaking key itself
+            // On keyboards where Right Alt is AltGr, Windows reports it as Ctrl+Alt.
+            if (key.Id == "ralt" && (vk == 0x11 || vk == 0xA2)) continue;
             if ((Win32.GetAsyncKeyState(vk) & 0x8000) != 0) return true;
         }
         return false;
@@ -820,9 +848,7 @@ internal sealed class MainForm : Form
                 AppendLog($"   (ignored background sound, heard as \"{heard}\")");
                 heard = null;
             }
-            if (heard is null) problem = _voiceMode == "toggle"
-                ? "Didn't catch that. Tap Right Ctrl, speak, then tap again."
-                : "Didn't catch that. Hold Right Ctrl, speak, then release.";
+            if (heard is null) problem = $"Didn't catch that. Hold {TalkKeyName}, speak, then release.";
             else AppendLog($"Heard: {heard}");
         }
         catch (Exception ex)
@@ -844,7 +870,7 @@ internal sealed class MainForm : Form
         _task = heard;
         if (_autoStart)
         {
-            // Right Ctrl may still be held; let go before the agent acts.
+            // The speaking key may still be held; let go before the agent acts.
             await InputSender.WaitForModifiersReleasedAsync(CancellationToken.None);
             await StartAsync(fromVoice: true);
         }
