@@ -164,7 +164,7 @@
         <option value="hold">Hold the key to speak</option><option value="open">Keep listening</option></select></div>
       <div><label for="sTalkKey">Speaking key</label><select id="sTalkKey"></select></div>
       <div><label for="sVoiceQ">Voice accuracy</label><select id="sVoiceQ">
-        <option value="0">Faster</option><option value="1">More accurate</option></select></div>
+        <option value="2">Fastest</option><option value="0">Balanced</option><option value="1">More accurate</option></select></div>
       <div><label for="sShots">Screenshot size</label><select id="sShots">
         <option value="0">Normal</option><option value="1">Smaller (faster)</option></select></div>
       <div class="wide"><label for="sWords">Words to recognise</label><input class="field" id="sWords" spellcheck="false" placeholder="e.g. Priya, Tally, Zerodha"></div>
@@ -278,7 +278,7 @@ function init(d) {
   $("sTalkKey").innerHTML = "";
   (d.talkKeys || [{ id: "rctrl", name: "Right Ctrl" }]).forEach(k => { const o = document.createElement("option"); o.value = k.id; o.textContent = k.name; $("sTalkKey").appendChild(o); });
   $("sTalkKey").value = d.talkKey || "rctrl";
-  $("sVoiceQ").value = d.voiceAccurate ? "1" : "0"; $("sWords").value = d.voiceWords || ""; $("sShots").value = d.smallShots ? "1" : "0";
+  $("sVoiceQ").value = d.voiceAccurate ? "1" : d.voiceFastest ? "2" : "0"; $("sWords").value = d.voiceWords || ""; $("sShots").value = d.smallShots ? "1" : "0";
   fillModels(d.models, d.model, d.modelNote);
   keyInfo(d.key);
   if ("stopKey" in d) { $("bStop").title = d.stopKey || "No hotkey available"; $("kYes").textContent = d.yesKey || "\u00a0"; $("kNo").textContent = d.noKey || "\u00a0"; }
@@ -336,7 +336,7 @@ $("sLang").onchange = e => send("setLang", { text: e.target.value });
 $("sAuto").onchange = e => send("setAutoStart", { on: e.target.checked });
 $("sVoiceMode").onchange = e => send("setVoiceMode", { text: e.target.value });
 $("sTalkKey").onchange = e => send("setTalkKey", { text: e.target.value });
-$("sVoiceQ").onchange = e => send("setVoiceAccurate", { on: e.target.value === "1" });
+$("sVoiceQ").onchange = e => send("setVoiceQuality", { text: e.target.value });
 $("sShots").onchange = e => send("setSmallShots", { on: e.target.value === "1" });
 $("sWords").onchange = e => send("setVoiceWords", { text: e.target.value });
 const saveKey = () => { const k = $("kInput").value.trim(); if (k) send("saveKey", { key: k }); };

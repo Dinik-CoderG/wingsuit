@@ -13,8 +13,12 @@ internal sealed class Voice : IDisposable
 {
     // Speech model size. "Base" (~140 MB) is quick on a laptop CPU. "Small" (~470 MB) is noticeably
     // better with names and accents but roughly three times slower. Chosen in Settings.
-    private GgmlType EnglishModel => Accurate ? GgmlType.SmallEn : GgmlType.BaseEn;      // English-only: best for English
-    private GgmlType MultilingualModel => Accurate ? GgmlType.Small : GgmlType.Base;     // every other language, and auto-detect
+    // "Tiny" (~75 MB) is the quickest and the least accurate. Chosen in Settings.
+    private GgmlType EnglishModel => Accurate ? GgmlType.SmallEn : Fastest ? GgmlType.TinyEn : GgmlType.BaseEn;   // English-only: best for English
+    private GgmlType MultilingualModel => Accurate ? GgmlType.Small : Fastest ? GgmlType.Tiny : GgmlType.Base;    // every other language, and auto-detect
+
+    /// <summary>Use the smallest, quickest model. Ignored when Accurate is set.</summary>
+    public bool Fastest { get; set; }
 
     /// <summary>Use the larger, slower, more accurate model.</summary>
     public bool Accurate { get; set; }
@@ -176,7 +180,7 @@ internal sealed class Voice : IDisposable
         {
             var builder = GetFactory(path).CreateBuilder()
                 .WithLanguage(language)
-                .WithThreads(Math.Clamp(Environment.ProcessorCount / 2, 2, 8))
+                .WithThreads(Threads)
                 // Whisper normally analyses a full 30-second window however short the clip is.
                 // Shrinking the window to the clip's length (50 frames per second, plus a margin)
                 // is the biggest speed-up available for short commands.
@@ -199,9 +203,12 @@ internal sealed class Voice : IDisposable
         }, ct);
 
         text = Clean(text);
-        _log($"   (heard {seconds:0.0}s of speech, transcribed locally in {(DateTime.UtcNow - started).TotalSeconds:0.0}s)");
+        _log($"   (heard {seconds:0.0}s of speech, transcribed locally in {(DateTime.UtcNow - started).TotalSeconds:0.0}s" +
+             $" with the {model} model on {Threads} threads)");
         return text.Length == 0 ? null : text;
     }
+
+    private static int Threads => Math.Clamp(Environment.ProcessorCount / 2, 2, 8);
 
     internal static int AudioContextFor(double seconds) =>
         Math.Clamp((int)Math.Ceiling(seconds * 50) + 128, 512, 1500);   // never below about 10 s: tiny windows cause repetition
@@ -233,7 +240,7 @@ internal sealed class Voice : IDisposable
         if (File.Exists(path) && new FileInfo(path).Length > 1_000_000) return;
 
         Directory.CreateDirectory(ModelDir);
-        _log($"Downloading the speech model \"{model}\" (one time, about {(Accurate ? 470 : 140)} MB)...");
+        _log($"Downloading the speech model \"{model}\" (one time, about {(Accurate ? 470 : Fastest ? 75 : 140)} MB)...");
         string tmp = path + ".part";
         try
         {

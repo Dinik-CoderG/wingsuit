@@ -16,6 +16,7 @@ internal static class Program
             return;
         }
 
+        Win32.RunAtFullSpeed();
         ApplicationConfiguration.Initialize();
         // Dark title bar, scroll bars and drop-downs to match the panel's own colours.
 #pragma warning disable WFO5001   // dark mode is still marked experimental in WinForms

@@ -68,6 +68,28 @@ internal static class Win32
     [DllImport("user32.dll")] public static extern bool RegisterHotKey(IntPtr hWnd, int id, uint mods, uint vk);
     [DllImport("user32.dll")] public static extern bool UnregisterHotKey(IntPtr hWnd, int id);
     [DllImport("user32.dll")] public static extern bool SetWindowDisplayAffinity(IntPtr hWnd, uint affinity);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PowerThrottling { public uint Version, ControlMask, StateMask; }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool SetProcessInformation(IntPtr process, int infoClass, ref PowerThrottling info, uint size);
+
+    /// <summary>
+    /// Asks Windows not to slow this program down to save power. Windows 11 does that to programs
+    /// whose window is not the one in front, which is always the case for Wingsuit while it works,
+    /// and it makes speech recognition noticeably slower. Does nothing on older Windows.
+    /// </summary>
+    public static void RunAtFullSpeed()
+    {
+        try
+        {
+            var info = new PowerThrottling { Version = 1, ControlMask = 0x1 /* execution speed */, StateMask = 0 /* never throttle */ };
+            SetProcessInformation(System.Diagnostics.Process.GetCurrentProcess().Handle, 4 /* ProcessPowerThrottling */,
+                ref info, (uint)Marshal.SizeOf<PowerThrottling>());
+        }
+        catch { /* not available: carry on as before */ }
+    }
     [DllImport("user32.dll")] public static extern bool FlashWindow(IntPtr hWnd, bool invert);
     [DllImport("user32.dll")] public static extern bool ReleaseCapture();
     [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);

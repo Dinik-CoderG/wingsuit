@@ -43,7 +43,7 @@ The model must accept images and support tool calling.
 
 ## Voice
 
-Hold **Right Ctrl**, say the task, release. Speech is turned into text on your PC by a local Whisper model (about 140 MB, downloaded once); audio is never saved or uploaded. Settings has the voice language, a more accurate model, and a list of names and words to recognise.
+Hold **Right Ctrl**, say the task, release. Speech is turned into text on your PC by a local Whisper model (about 140 MB, downloaded once); audio is never saved or uploaded. Settings has the voice language, a choice of speech model (Fastest, Balanced or More accurate), and a list of names and words to recognise.
 
 **Voice control** in Settings chooses how listening starts and stops:
 

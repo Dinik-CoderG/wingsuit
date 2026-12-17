@@ -50,7 +50,7 @@ internal sealed class MainForm : Form
     private int _providerIndex, _modeIndex;
     private string _model = "", _lang = "en";
     private string[] _liveModels = [];           // models reported by a local server (Ollama, LM Studio)
-    private bool _autoStart = true, _voiceAccurate;
+    private bool _autoStart = true, _voiceAccurate, _voiceFastest;
     private string _voiceMode = "hold";          // hold = hold the speaking key; open = keep listening
     private bool _openOn;                        // "keep listening" is currently switched on
     private bool _openHold;                      // heard text is waiting in the box for Enter; do not listen over it
@@ -102,13 +102,14 @@ internal sealed class MainForm : Form
         _lang = (string?)_settings["speechLanguage"] is { Length: > 0 } l ? l : "en";
         _autoStart = (bool?)_settings["autoStart"] ?? true;
         _voiceAccurate = (bool?)_settings["voiceAccurate"] ?? false;
+        _voiceFastest = !_voiceAccurate && ((bool?)_settings["voiceFastest"] ?? false);
         _voiceMode = (string?)_settings["voiceMode"] == "open" ? "open" : "hold";
         _talkKeyIndex = Math.Max(0, Array.FindIndex(TalkKeys, k => k.Id == (string?)_settings["talkKey"]));
         _voiceWords = (string?)_settings["voiceWords"] ?? "";
         _smallShots = (bool?)_settings["smallShots"] ?? false;
         ApplyShotSize();
 
-        _voice = new Voice(AppendLog) { Accurate = _voiceAccurate, Words = _voiceWords };
+        _voice = new Voice(AppendLog) { Accurate = _voiceAccurate, Fastest = _voiceFastest, Words = _voiceWords };
         _talkTimer.Tick += async (_, _) => await PollTalkKeyAsync();
         _talkTimer.Start();
         _focusTimer.Tick += (_, _) =>
@@ -341,7 +342,7 @@ internal sealed class MainForm : Form
                     ["stopKey"] = _stopKey, ["yesKey"] = _yesKey, ["noKey"] = _noKey,
                     ["mode"] = _modeIndex, ["lang"] = _lang, ["autoStart"] = _autoStart, ["voiceMode"] = _voiceMode, ["talkKey"] = TalkKeys[_talkKeyIndex].Id,
                     ["talkKeys"] = new JsonArray(TalkKeys.Select(k => (JsonNode)new JsonObject { ["id"] = k.Id, ["name"] = k.Name }).ToArray()),
-                    ["voiceAccurate"] = _voiceAccurate, ["voiceWords"] = _voiceWords, ["smallShots"] = _smallShots,
+                    ["voiceAccurate"] = _voiceAccurate, ["voiceFastest"] = _voiceFastest, ["voiceWords"] = _voiceWords, ["smallShots"] = _smallShots,
                     ["openSettings"] = _settings["provider"] is null || MissingKeyOrServer(),
                 });
                 foreach (var queued in _queued.ToArray()) Post(queued);
@@ -414,7 +415,14 @@ internal sealed class MainForm : Form
             case "setModel": _model = ((string?)msg!["text"] ?? "").Trim(); SaveChoices(); PushState(); break;
             case "setLang": _lang = ((string?)msg!["text"] ?? "").Trim(); SaveChoices(); break;
             case "setAutoStart": _autoStart = (bool?)msg!["on"] ?? true; SaveChoices(); break;
-            case "setVoiceAccurate": _voice.Accurate = _voiceAccurate = (bool?)msg!["on"] ?? false; SaveChoices(); break;
+            case "setVoiceQuality":
+            {
+                string q = (string?)msg!["text"] ?? "0";
+                _voice.Accurate = _voiceAccurate = q == "1";
+                _voice.Fastest = _voiceFastest = q == "2";
+                SaveChoices();
+                break;
+            }
             case "setSmallShots":
                 _smallShots = (bool?)msg!["on"] ?? false;
                 ApplyShotSize();
@@ -496,6 +504,7 @@ internal sealed class MainForm : Form
         _settings["speechLanguage"] = _lang;
         _settings["autoStart"] = _autoStart;
         _settings["voiceAccurate"] = _voiceAccurate;
+        _settings["voiceFastest"] = _voiceFastest;
         _settings["voiceMode"] = _voiceMode;
         _settings["talkKey"] = TalkKeys[_talkKeyIndex].Id;
         _settings["voiceWords"] = _voiceWords;
