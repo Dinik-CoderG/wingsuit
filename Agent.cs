@@ -348,6 +348,7 @@ internal sealed class Agent
                 bool pressesEnter = (action == "key" && Risk.Canonical((string?)input["text"]) == "enter") ||
                                     (action == "type" && SplitTrailingEnters((string?)input["text"] ?? "").Enters > 0);
                 bool launching = pressesEnter && Safety.ForegroundIsRunDialog(_beforeRunKey);
+                IntPtr runBox = launching ? Win32.GetForegroundWindow() : IntPtr.Zero;
                 (text, image) = await ExecuteAsync(action, input, ct);
                 if (launching) _lookFirst = "an app was just launched and may still be opening";
                 _lastAgentCursor = InputSender.CursorPos();
@@ -355,7 +356,11 @@ internal sealed class Agent
                 if (image is null && isLast)
                 {
                     // After launching an app, wait for its window to show up before looking.
-                    if (launching) await SettleAsync(400, 2500, waitForChange: true, ct);
+                    if (launching) await WaitForLaunchAsync(runBox, ct);
+                    // Enter usually loads something new, so wait for the screen to start changing before
+                    // judging it settled; otherwise the picture shows the moment just before the result.
+                    else if (pressesEnter) await SettleAsync(300, 1500, waitForChange: true, ct);
+                    else if (Risk.IsClick(action)) await SettleAsync(250, 700, waitForChange: true, ct);
                     else if (action != "screenshot") await SettleAsync(250, 1200, waitForChange: false, ct);
                     image = Capture();
                 }
@@ -716,6 +721,31 @@ internal sealed class Agent
             int rest = Math.Min(maxMs, Math.Max(SettleMs, minMs)) - (int)clock.ElapsedMilliseconds;
             if (rest > 0) await Task.Delay(rest, ct);
         }
+    }
+
+    /// <summary>
+    /// After Enter in the Run box: waits for the box to close, then for the launched app to show up
+    /// (a new window in front, or the screen changing), then for the screen to stop moving.
+    /// Slow apps would otherwise be photographed before their window exists.
+    /// </summary>
+    private async Task WaitForLaunchAsync(IntPtr runBox, CancellationToken ct)
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        while (clock.ElapsedMilliseconds < 1000 && Win32.GetForegroundWindow() == runBox) await Task.Delay(50, ct);
+        try
+        {
+            byte[] start = ScreenGrab.Fingerprint(_screen);
+            while (clock.ElapsedMilliseconds < 4000)
+            {
+                await Task.Delay(SettlePollMs, ct);
+                var front = Win32.GetForegroundWindow();
+                bool newWindow = front != IntPtr.Zero && front != runBox && front != _beforeRunKey && front != PanelHandle;
+                if (newWindow || ScreenGrab.Difference(start, ScreenGrab.Fingerprint(_screen)) > SettleTracker.Threshold) break;
+            }
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception) { /* the screen could not be read; the settle below falls back to a plain wait */ }
+        await SettleAsync(300, 1500, waitForChange: false, ct);
     }
 
     /// <summary>Maps the model's screenshot coordinates back to real screen pixels.</summary>
